@@ -33,3 +33,11 @@
 api/app.ts 驗證 Google 身分和登入工作階段。server/classroom.ts 在每次操作中重新核對班級成員、角色及資料歸屬。server/schema.ts 管理資料表，cm_versions 保存每次儲存的快照，cm_submissions 記錄正式繳交，cm_comments 關聯單一版本。
 
 舊共用題庫已清空。舊版離線紀錄不會自動上傳。請勿回退到依賴舊資料表的部署。
+
+## 學習進度與升級
+
+先在目標資料庫執行一次 npm run db:setup，再發布新版。此命令沿用 .env 設定，請先核對目標環境。新增 cm_progress、cm_events、cm_details、cm_joined 和查詢索引，不刪除或重建原資料表。既有練習顯示為未分類，私人預設未完成，班級預設待審核。既有成員沒有加入時間時不顯示時間。
+
+- /private 管理私人練習，/classes/:id 查看班級。只計自主練習，作業維持既有繳交規則。學生只看自己的練習，老師統計所教班級在班成員與自己的班級練習。名單不對同學公開學號或座號。
+- 私人練習可自行標記完成。班級練習只有建立班級的老師能核准或退回。編輯題目或儲存新版本後重新送審。退出班級保留資料，重新加入即可接續。
+- npm run test:ui 建置並測試登入復原及作業。另可在有 Chrome 和 playwright-core 的環境執行 node --import tsx tests/browser.mjs。可用 PLAYWRIGHT_CORE 指向外部套件目錄。此測試以隔離的記憶體資料庫和模擬登入驗證手機操作，不連正式站。
