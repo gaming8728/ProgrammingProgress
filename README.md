@@ -1,71 +1,35 @@
-# CodeMentor AI - 智慧型師生刷題與多版本程式記錄網站
+# CodeMentor 班級版
 
-基於 **Vue 3 + TypeScript + Vite + Tailwind CSS + Supabase 介面** 的智慧型演算法刷題與師生互動記錄系統。
+[正式網站](https://programming-progress.vercel.app) 使用 Vue 3、TypeScript、Vite、Vercel Functions、Turso 和 Google 登入。
 
----
+## 開始使用
 
-## 🌟 核心特色與實作亮點
+1. 登入 Google 後，選擇「建立班級」成為該班老師，或透過邀請連結、代碼加入其他班級。每個班級分別保存姓名、學號與座號。請先確認邀請中的班級名稱和老師。
+2. 老師可複製或重設邀請、停用邀請、管理學生、發布及編輯作業。移除學生會立即停止該班存取權。若不想讓學生憑舊連結重新加入，請一併重設代碼。同帳號重新加入會接續原有紀錄。
+3. 學生可儲存草稿或正式繳交。老師能讀取已交版本的程式、筆記和分析，在該版本下留言。首次成功繳交決定遲交狀態，準時和遲交都計入完成率。調整截止時間會重新判定。母數是目前在班學生，新成員也會看到先前作業。
+4. 自主練習預設私人。選擇班級後，該班老師可以查看所有已儲存的練習版本。個人練習不計入作業完成率。
+5. 點擊 Gemini 分析會將題名和程式碼傳給 Google，請避免包含個資、密碼和金鑰。每個帳號每小時上限 30 次，服務不可用時會標注本機估算。分析結果隨版本儲存。
 
-### 1. 🔄 多版本程式碼管理 (Code Versions)
-- **多解法記錄**：每道題目可建立多個版本（如 `v1 - 暴力破解`、`v2 - 雙指標優化`、`v3 - 動態規劃`）。
-- **獨立版本歷程**：每個版本獨立維護自己的程式碼、建立時間、時間/空間複雜度與 AI 優化建議。
-- **即時切換與比對**：下拉選單一鍵秒切版本，程式碼區具備 PrismJS 語法高亮與一鍵複製功能。
+登入有效期七天。失效後請在同一分頁以原帳號重新登入。未儲存內容只保留在分頁記憶體中，關閉、重新整理或登出前請先儲存。共用電腦使用完畢請登出。
 
-### 2. 🤖 AI 自動複雜度分析
-- 點擊「**🤖 AI 分析複雜度**」按鈕，演算法診斷模型將自動分析當前版本的程式碼。
-- 精準評估並填入：
-  - `timeComplexity`（如 $O(N)$、$O(N^2)$、$O(\log N)$）
-  - `spaceComplexity`（如 $O(1)$、$O(N)$）
-  - 客製化 AI 優化建議與邊界條件提醒。
+## 開發與部署
 
-### 3. 👥 師生雙向互動與身分切換
-- 右上角可一鍵切換 **學生模式** 與 **老師審閱模式**。
-- **學生端**：新增題庫、編輯程式碼、新增版本、呼叫 AI 分析、記錄個人解題心得筆記。
-- **老師端**：
-  - **解題工作區**：審閱學生程式碼，在題目下方留下「老師指導留言 (Teacher Comments)」。
-  - **班級進度儀表板**：一覽全班學生刷題進度、解題率、各題目演算法優化歷程（從暴力解到最優解）。
+使用 Node.js 26 和 npm ci 安裝依賴。在本機 .env 及 Vercel Production 分別設定以下變數。Git 與 Vercel 上傳均排除 .env。舊共用密碼及 SESSION_SECRET 已不再使用。
 
----
+- GOOGLE_CLIENT_ID 使用 Google 網頁 OAuth 用戶端 ID，授權 JavaScript 來源須包含正式網址與實際使用的本機來源。
+- TURSO_DATABASE_URL 和 TURSO_AUTH_TOKEN 指定資料庫。建議開發時使用獨立資料庫。
+- GEMINI_API_KEY 只供伺服器端呼叫 Gemini 使用。
 
-## 🛠️ 技術架構
+執行 npm run db:setup 可在指定資料庫建立缺少的 cm_ 資料表與索引。此操作不會清空資料。執行 npm run dev 後開啟 http://127.0.0.1:5187 。本機開發會寫入 .env 指定的資料庫。npm run preview 只提供靜態檔。
 
-- **前端框架**：Vue 3 (Composition API `<script setup>`)
-- **語言型別**：TypeScript (嚴格型別定義)
-- **構建工具**：Vite
-- **樣式庫**：Tailwind CSS (支援深色 Dark Mode 與淺色切換)
-- **圖示庫**：Lucide Icons
-- **語法高亮**：PrismJS (TypeScript / JavaScript 語法支援)
-- **後端架構**：Node.js + Express + `better-sqlite3`（高效能 SQLite WAL 模式，支援多表關聯與交易）
-- **雙模容錯機制**：當 SQLite 後端服務運行時自動無縫接軌；若未啟動後端，前端自動優雅降級為 LocalStorage 離線模式。
+- npm test 使用記憶體資料庫驗證身分、權限及繳交規則。
+- npm run test:ui 建置並在 jsdom 使用模擬回應測試學生編輯、登入失效、復原、繳交與老師審閱。這項測試不驗證實際 Google 帳號。
+- node --env-file=.env --import tsx tests/cloud.mjs 在指定資料庫建立獨立測試班級，跑完清理測試資料。
+- npx vercel deploy --prod --scope gaming8728 部署已綁定的專案。
+- node --env-file=.env tests/smoke.mjs https://programming-progress.vercel.app 檢查正式版登入設定、前端是否夾帶機密，以及未授權請求是否遭拒。另請以實際 Google 帳號驗證登入。
 
----
+## 資料與權限
 
-## 🚀 啟動指南
+api/app.ts 驗證 Google 身分和登入工作階段。server/classroom.ts 在每次操作中重新核對班級成員、角色及資料歸屬。server/schema.ts 管理資料表，cm_versions 保存每次儲存的快照，cm_submissions 記錄正式繳交，cm_comments 關聯單一版本。
 
-### 一鍵啟動後端與前端（推薦）
-
-1. **啟動 SQLite 後端 API 伺服器**（預設埠位 3001，資料庫自動儲存於 `data/codementor.db`）：
-   ```powershell
-   npm run server
-   ```
-
-2. **啟動 Vite 前端**（另開一個終端機）：
-   ```powershell
-   npm run dev
-   ```
-
-> 💡 **自動感應**：網頁頂部會顯示綠色徽章 **`SQLite 連線中`**。所有新增的題目、多版本程式碼、AI 分析評估及師生留言，皆會即時持久化於本機 SQLite 資料庫中！
-   npm run dev
-   ```
-
-3. **生產打包驗證**：
-   ```powershell
-   npm run build
-   ```
-
-4. **連接雲端 Supabase (選填)**：
-   在專案根目錄建立 `.env` 檔案並填入：
-   ```env
-   VITE_SUPABASE_URL=你的Supabase項目URL
-   VITE_SUPABASE_ANON_KEY=你的Supabase公鑰
-   ```
+舊共用題庫已清空。舊版離線紀錄不會自動上傳。請勿回退到依賴舊資料表的部署。
