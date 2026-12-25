@@ -1,0 +1,108 @@
+import { JSDOM } from 'jsdom'
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { setTimeout as pause } from 'node:timers/promises'
+const file = readFileSync('dist/index.html', 'utf8').match(/src="([^"]+\.js)"/)[1]
+const dom = new JSDOM('<div id="app"></div>', { url: 'https://example.test/', pretendToBeVisual: true })
+for (const k of [
+  'window',
+  'document',
+  'location',
+  'history',
+  'localStorage',
+  'Element',
+  'Node',
+  'HTMLInputElement',
+  'SVGElement',
+  'HTMLElement',
+  'MutationObserver',
+  'Event',
+])
+  globalThis[k] = dom.window[k]
+const screens=[]; function capture(){screens.push(document.body.innerHTML)}
+let callback,
+  expired = false,
+  teacher = false,
+  submitted = false
+const topic = { id: 't', due: Date.now() + 300000, title: 'Sum', owner: null }
+const me = { id: 'a', name: 'Amy' }
+window.google = { accounts: { id: { initialize: (o) => (callback = o.callback), renderButton: () => {} } } }
+globalThis.fetch = async (_, opts) => {
+  const { action, args } = JSON.parse(opts.body)
+  if (expired && action === 'save') return Response.json({ error: 'expired' }, { status: 401 })
+  if (action === 'save') {
+    submitted = args[0].submit
+    return Response.json('v1')
+  }
+  const history = submitted ? [{ id: 'v1', label: 'v1', created: Date.now(), sent: Date.now() }] : []
+  const data = {
+    session: { clientId: 'demo', user: me },
+    login: me,
+    home: [{ id: '1', title: 'Class', teaching: teacher, seat: 1, students: 1, pending: 1, deadline: topic.due }],
+    work: [{ ...topic, versions: history.length, firstSent: history[0]?.sent || null }],
+    history,
+    version: { id: 'v1', label: 'v1', notes: '', code: 'return 1', analysis: '', comments: [] },
+    board: {
+      tasks: [topic],
+      people: [{ name: 'Amy', uid: 'a', number: '001', seat: 1, practices: 0 }],
+      sent: [{ topic: 't', uid: 'a', firstSent: Date.now() }],
+    },
+  }
+  assert.ok(action in data, action)
+  return Response.json(data[action])
+}
+const find = (s) => document.querySelector(s)
+async function click(s) {
+  const el = find(s)
+  assert.ok(el, s)
+  el.click()
+  await pause(15)
+}
+await import('../dist/' + file)
+await pause(30)
+find('script').onload()
+capture()
+await click('.card:not(.private)')
+capture()
+await click('.item')
+capture()
+const input = find('textarea.editor')
+input.value = 'return 1'
+input.dispatchEvent(new Event('input'))
+await pause(10)
+expired = true
+await click('.split .primary')
+assert.equal(find('#classroom').style.display, 'none')
+capture()
+expired = false
+await callback({ credential: 'test' })
+await pause(10)
+assert.equal(find('#classroom').style.display, '')
+assert.equal(input.value, 'return 1')
+await click('.split .primary')
+assert.equal(submitted, true)
+assert.ok(document.body.textContent.includes('已繳交'))
+await click('nav button')
+teacher = true
+await click('nav button')
+capture()
+await click('.card:not(.private)')
+capture()
+await click('tbody button.準時')
+capture()
+assert.ok(find('pre.editor')?.textContent.includes('return 1'))
+assert.equal(find('textarea.editor'), null)
+console.log('Student workspace, login recovery, submission and teacher review passed')
+dom.window.close()
+
+if(process.argv.includes('--layout')){
+ const {createServer}=await import('node:http')
+ const css=readFileSync('dist/'+readFileSync('dist/index.html','utf8').match(/href="([^"]+\.css)"/)[1],'utf8')
+ const server=createServer((req,res)=>{
+ res.setHeader('Content-Type','text/html;charset=UTF-8')
+ if(req.url!=='/'){res.end();return}
+ res.end('<body><h1>Responsive test</h1><div id="report"></div><script>const screens='+JSON.stringify(screens)+';const css='+JSON.stringify(css)+';for(const w of [375,1366])screens.forEach((html,i)=>{const frame=document.createElement("iframe");frame.width=w;frame.height=812;frame.style.display="block";frame.onload=()=>{const doc=frame.contentDocument; const n=doc.documentElement.scrollWidth; document.getElementById("report").innerText+=w+"px screen "+i+" "+(n<=w?"PASS":"FAIL "+n)+"\\n"};frame.srcdoc="<!doctype html><style>"+css+"</style>"+html;document.body.appendChild(frame)})</script>')
+ })
+ server.listen(5293,'127.0.0.1',()=>console.log("http://127.0.0.1:5293"))
+ setTimeout(()=>server.close(),120000)
+}
