@@ -17,12 +17,24 @@ function toggleTheme() {
   theme()
 }
 let googleId = ''
+const popup = new URLSearchParams(window.location.search).get('signin') === 'popup'
+const status = ref('')
+const ready = ref(false)
+function switchLogin() {
+  if (account.value) return
+  const url = new URL(window.location.href)
+  if (popup) url.searchParams.delete('signin')
+  else url.searchParams.set('signin', 'popup')
+  window.location.replace(url.href)
+}
 function showButton() {
   const google = (window as any).google
-  if (!google || !loginBox.value) return
+  if (!google?.accounts?.id || !loginBox.value) throw Error('Google 登入元件無法使用。')
   google.accounts.id.initialize({
     client_id: googleId,
+    use_fedcm_for_button: !popup,
     callback: async ({ credential }: { credential: string }) => {
+      status.value = '正在驗證 Google 帳號…'
       try {
         const u = await api('login', credential)
         if (account.value && account.value !== u.id) {
@@ -36,15 +48,28 @@ function showButton() {
         expired.value = false
       } catch (e) {
         message(e)
+      } finally {
+        status.value = ''
       }
     },
   })
-  google.accounts.id.renderButton(loginBox.value, {
+  renderButton()
+}
+function renderButton() {
+  if (!loginBox.value) return
+  loginBox.value.replaceChildren()
+  status.value = ''
+  ;(window as any).google.accounts.id.renderButton(loginBox.value, {
+    click_listener: () => {
+      warning.value = ''
+      status.value = '等待 Google 確認… 若未出現帳號選單，請允許彈出式視窗後再試。'
+    },
     theme: 'outline',
     size: 'large',
     width: 260,
     locale: 'zh_TW',
   })
+  ready.value = true
 }
 async function start() {
   try {
@@ -58,8 +83,10 @@ async function start() {
     await nextTick()
     const s = document.createElement('script')
     s.src = 'https://accounts.google.com/gsi/client'
-    s.onload = showButton
-    s.onerror = () => (warning.value = '無法載入 Google 登入，請重新整理。')
+    s.onload = () => {
+      try { showButton() } catch (e) { message(e) }
+    }
+    s.onerror = () => (warning.value = '無法載入 Google 登入，請檢查網路或內容封鎖設定後重試。')
     document.head.appendChild(s)
   } catch (e) {
     message(e)
@@ -102,6 +129,14 @@ onMounted(start)
       </p>
       <p v-if="loading">正在確認登入狀態…</p>
       <div ref="loginBox" class="google"></div>
+      <div role="status" aria-live="polite">{{ status }}</div>
+      <div v-if="!loading && googleId" class="row">
+        <button v-if="!ready" class="plain" @click="start">重新載入 Google 登入</button>
+        <button v-else class="plain" @click="renderButton">重試登入</button>
+        <button v-if="!account" class="plain" @click="switchLogin">
+          {{ popup ? '改用瀏覽器登入' : '改用彈出式視窗' }}
+        </button>
+      </div>
     </section>
     <div class="art" aria-hidden="true">
       <div>

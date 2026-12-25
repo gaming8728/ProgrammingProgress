@@ -26,7 +26,8 @@ let callback,
   submitted = false
 const topic = { id: 't', due: Date.now() + 300000, title: 'Sum', owner: null }
 const me = { id: 'a', name: 'Amy' }
-window.google = { accounts: { id: { initialize: (o) => (callback = o.callback), renderButton: () => {} } } }
+let googleClick
+window.google = { accounts: { id: { initialize: (o) => (callback = o.callback), renderButton: (_, o) => { googleClick = o.click_listener } } } }
 globalThis.fetch = async (_, opts) => {
   const { action, args } = JSON.parse(opts.body)
   if (expired && action === 'save') return Response.json({ error: 'expired' }, { status: 401 })
@@ -36,7 +37,7 @@ globalThis.fetch = async (_, opts) => {
   }
   const history = submitted ? [{ id: 'v1', label: 'v1', created: Date.now(), sent: Date.now() }] : []
   const data = {
-    session: { clientId: 'demo', user: me },
+    session: { clientId: 'demo', user: null },
     login: me,
     home: [{ id: '1', title: 'Class', teaching: teacher, seat: 1, students: 1, pending: 1, deadline: topic.due }],
     work: [{ ...topic, versions: history.length, firstSent: history[0]?.sent || null }],
@@ -61,6 +62,13 @@ async function click(s) {
 await import('../dist/' + file)
 await pause(30)
 find('script').onload()
+googleClick()
+await pause(10)
+assert.match(find('[role=status]').textContent, /等待 Google/)
+await click('.landing button.plain')
+assert.equal(find('[role=status]').textContent, '')
+await callback({ credential: 'test' })
+await pause(30)
 capture()
 await click('.card:not(.private)')
 capture()
@@ -73,6 +81,9 @@ await pause(10)
 expired = true
 await click('.split .primary')
 assert.equal(find('#classroom').style.display, 'none')
+assert.equal(document.querySelectorAll('.landing button').length, 1)
+await click('.landing button')
+assert.equal(input.value, 'return 1')
 capture()
 expired = false
 await callback({ credential: 'test' })
