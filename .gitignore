@@ -25,3 +25,5 @@ data/*.db*
 *.njsproj
 *.sln
 *.sw?
+.vercel
+.env*

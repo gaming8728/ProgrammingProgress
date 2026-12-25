@@ -1,17 +1,28 @@
-/**
- * 智慧型程式碼演算法與複雜度靜態分析器 (模擬 AI 思考與診斷模型)
- * 亦支援透過 VITE_OPENAI_API_KEY 或自訂後端呼叫真實大語言模型 API
- */
-
+import { api as request } from './client'
 export interface AIAnalysisResult {
   timeComplexity: string
   spaceComplexity: string
   aiSuggestion: string
 }
 
-export async function analyzeCodeWithAI(code: string, problemTitle: string): Promise<AIAnalysisResult> {
-  // 模擬網路延遲與思考過程，營造真實 AI 互動體驗
-  await new Promise((resolve) => setTimeout(resolve, 800))
+export async function analyzeCodeWithAI(
+  code: string,
+  problemTitle: string,
+  online = true,
+): Promise<AIAnalysisResult> {
+  let reason = '離線模式'
+  if (online) {
+    try {
+      return await request<AIAnalysisResult>('analyze', code, problemTitle)
+    } catch (e) {
+      reason =
+        String(e) === 'Error: 429'
+          ? 'Gemini 已達使用上限'
+          : String(e) === 'Error: 424'
+            ? 'Gemini 拒絕存取'
+            : 'Gemini 暫時無法使用'
+    }
+  }
 
   // 1. 偵測特定演算法特徵
   const hasNestedLoops = /(for|while)[\s\S]*?(for|while)/i.test(code)
@@ -41,7 +52,9 @@ export async function analyzeCodeWithAI(code: string, problemTitle: string): Pro
 
   if (hasDP) {
     spaceComplexity = 'O(N)'
-    suggestions.push('使用動態規劃表儲存子問題狀態，請評估是否能透過滾動變數（Rolling Variables）將空間優化至 O(1)。')
+    suggestions.push(
+      '使用動態規劃表儲存子問題狀態，請評估是否能透過滾動變數（Rolling Variables）將空間優化至 O(1)。',
+    )
   } else if (hasMapOrSet) {
     spaceComplexity = 'O(N)'
     suggestions.push('使用雜湊表（Hash Table / Map / Set）以空間換取時間，查表均攤時間為 O(1)。')
@@ -54,7 +67,8 @@ export async function analyzeCodeWithAI(code: string, problemTitle: string): Pro
   }
 
   // 結合題目情境給出客製化精準建議
-  const summarySuggestion = `【AI 診斷報告 - ${problemTitle}】\n` +
+  const summarySuggestion =
+    `【本機規則估算（${reason}，未使用 AI） - ${problemTitle}】\n` +
     suggestions.join('\n') +
     `\n👉 綜合建議：建議針對邊界條件（如陣列為空、單一元素或極值溢位）增加單元測試守護。`
 
