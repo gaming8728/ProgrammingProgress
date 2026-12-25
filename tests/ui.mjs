@@ -19,7 +19,10 @@ for (const k of [
   'Event',
 ])
   globalThis[k] = dom.window[k]
-const screens=[]; function capture(){screens.push(document.body.innerHTML)}
+const screens = []
+function capture() {
+  screens.push(document.body.innerHTML)
+}
 let callback,
   expired = false,
   teacher = false,
@@ -27,21 +30,47 @@ let callback,
 const topic = { id: 't', due: Date.now() + 300000, title: 'Sum', owner: null }
 const me = { id: 'a', name: 'Amy' }
 let googleClick
-window.google = { accounts: { id: { initialize: (o) => (callback = o.callback), renderButton: (_, o) => { googleClick = o.click_listener } } } }
+window.google = {
+  accounts: {
+    id: {
+      initialize: (o) => (callback = o.callback),
+      renderButton: (_, o) => {
+        googleClick = o.click_listener
+      },
+    },
+  },
+}
 globalThis.fetch = async (_, opts) => {
   const { action, args } = JSON.parse(opts.body)
   if (expired && action === 'save') return Response.json({ error: 'expired' }, { status: 401 })
   if (action === 'save') {
     submitted = args[0].submit
-    return Response.json('v1')
+    return Response.json({ id: 'v1', list: [{ id: 'v1', label: 'v1', sent: Date.now() }] })
   }
   const history = submitted ? [{ id: 'v1', label: 'v1', created: Date.now(), sent: Date.now() }] : []
   const data = {
     session: { clientId: 'demo', user: null },
+    dashboard: {
+      classes: [
+        { id: '1', title: 'Class', teaching: teacher, seat: 1, students: 1, pending: 1, deadline: topic.due },
+      ],
+      items: teacher
+        ? []
+        : [{ ...topic, cid: '1', versions: history.length, firstSent: submitted ? Date.now() : null }],
+      members: [],
+      events: [],
+    },
     login: me,
-    home: [{ id: '1', title: 'Class', teaching: teacher, seat: 1, students: 1, pending: 1, deadline: topic.due }],
+    home: [
+      { id: '1', title: 'Class', teaching: teacher, seat: 1, students: 1, pending: 1, deadline: topic.due },
+    ],
     work: [{ ...topic, versions: history.length, firstSent: history[0]?.sent || null }],
-    history,
+    history: {
+      list: history,
+      latest: history.length
+        ? { ...history[0], code: 'return 1', notes: '', analysis: '', comments: [] }
+        : null,
+    },
     version: { id: 'v1', label: 'v1', notes: '', code: 'return 1', analysis: '', comments: [] },
     board: {
       tasks: [topic],
@@ -96,6 +125,7 @@ assert.ok(document.body.textContent.includes('已繳交'))
 await click('nav button')
 teacher = true
 await click('nav button')
+await click('[aria-label="重新整理"]')
 capture()
 await click('.card:not(.private)')
 capture()
@@ -106,14 +136,26 @@ assert.equal(find('textarea.editor'), null)
 console.log('Student workspace, login recovery, submission and teacher review passed')
 dom.window.close()
 
-if(process.argv.includes('--layout')){
- const {createServer}=await import('node:http')
- const css=readFileSync('dist/'+readFileSync('dist/index.html','utf8').match(/href="([^"]+\.css)"/)[1],'utf8')
- const server=createServer((req,res)=>{
- res.setHeader('Content-Type','text/html;charset=UTF-8')
- if(req.url!=='/'){res.end();return}
- res.end('<body><h1>Responsive test</h1><div id="report"></div><script>const screens='+JSON.stringify(screens)+';const css='+JSON.stringify(css)+';for(const w of [375,1366])screens.forEach((html,i)=>{const frame=document.createElement("iframe");frame.width=w;frame.height=812;frame.style.display="block";frame.onload=()=>{const doc=frame.contentDocument; const n=doc.documentElement.scrollWidth; document.getElementById("report").innerText+=w+"px screen "+i+" "+(n<=w?"PASS":"FAIL "+n)+"\\n"};frame.srcdoc="<!doctype html><style>"+css+"</style>"+html;document.body.appendChild(frame)})</script>')
- })
- server.listen(5293,'127.0.0.1',()=>console.log("http://127.0.0.1:5293"))
- setTimeout(()=>server.close(),120000)
+if (process.argv.includes('--layout')) {
+  const { createServer } = await import('node:http')
+  const css = readFileSync(
+    'dist/' + readFileSync('dist/index.html', 'utf8').match(/href="([^"]+\.css)"/)[1],
+    'utf8',
+  )
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html;charset=UTF-8')
+    if (req.url !== '/') {
+      res.end()
+      return
+    }
+    res.end(
+      '<body><h1>Responsive test</h1><div id="report"></div><script>const screens=' +
+        JSON.stringify(screens) +
+        ';const css=' +
+        JSON.stringify(css) +
+        ';for(const w of [390,1366])screens.forEach((html,i)=>{const frame=document.createElement("iframe");frame.width=w;frame.height=812;frame.style.display="block";frame.onload=()=>{const doc=frame.contentDocument; const n=doc.documentElement.scrollWidth; document.getElementById("report").innerText+=w+"px screen "+i+" "+(n<=w?"PASS":"FAIL "+n)+"\\n"};frame.srcdoc="<!doctype html><style>"+css+"</style>"+html;document.body.appendChild(frame)})</script>',
+    )
+  })
+  server.listen(5293, '127.0.0.1', () => console.log('http://127.0.0.1:5293'))
+  setTimeout(() => server.close(), 120000)
 }
