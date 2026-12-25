@@ -1,6 +1,10 @@
 import type { Client } from '@libsql/client/web'
 export async function install(db: Client) {
   const definitions = [
+    'cm_progress(topic TEXT PRIMARY KEY,category TEXT,status TEXT,reason TEXT,updated INTEGER)',
+    'cm_events(topic TEXT,kind TEXT,at INTEGER)',
+    'cm_details(cid TEXT PRIMARY KEY,description TEXT)',
+    'cm_joined(cid TEXT,uid TEXT,at INTEGER,PRIMARY KEY(cid,uid))',
     'cm_users(id TEXT PRIMARY KEY, name TEXT NOT NULL)',
     'cm_sessions(token TEXT PRIMARY KEY, uid TEXT NOT NULL, expires INTEGER NOT NULL)',
     'cm_classes(id TEXT PRIMARY KEY,title TEXT NOT NULL,teacher TEXT NOT NULL,invite TEXT UNIQUE)',
@@ -14,6 +18,8 @@ export async function install(db: Client) {
   await db.batch(
     [
       ...definitions.map((d) => 'CREATE TABLE IF NOT EXISTS ' + d),
+      'CREATE INDEX IF NOT EXISTS cm_owner ON cm_topics(owner,cid)',
+      'CREATE INDEX IF NOT EXISTS cm_recent ON cm_events(topic,at)',
       'CREATE UNIQUE INDEX IF NOT EXISTS cm_number ON cm_members(cid,number) WHERE active=1',
       'CREATE UNIQUE INDEX IF NOT EXISTS cm_seat ON cm_members(cid,seat) WHERE active=1',
       'CREATE INDEX IF NOT EXISTS cm_byuser ON cm_members(uid,active)',

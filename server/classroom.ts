@@ -28,6 +28,73 @@ export async function classroom(
   p: Record<string, any>,
   clock = Date.now,
 ) {
+  if (action === 'board') {
+    const args = [typeof p.cid === 'string' ? p.cid : '', user]
+    const [access, people, tasks, sent] = await db.batch(
+      [
+        { sql: 'SELECT invite FROM cm_classes WHERE id=? AND teacher=?', args },
+        {
+          sql: `SELECT m.uid,m.name,m.number,m.seat,(SELECT count(*) FROM cm_topics WHERE owner=m.uid AND cid=m.cid) AS practices FROM cm_members m WHERE cid=? AND EXISTS(SELECT 1 FROM cm_classes WHERE id=m.cid AND teacher=?) AND active=1 ORDER BY seat`,
+          args,
+        },
+        {
+          sql: 'SELECT id,title,due,url,description FROM cm_topics WHERE cid=? AND EXISTS(SELECT 1 FROM cm_classes WHERE id=cm_topics.cid AND teacher=?) AND owner IS NULL ORDER BY created DESC',
+          args,
+        },
+        {
+          sql: `SELECT s.topic,s.uid,min(s.sent) AS firstSent FROM cm_submissions s JOIN cm_topics t ON t.id=s.topic JOIN cm_members m ON m.cid=t.cid AND m.uid=s.uid WHERE t.cid=? AND EXISTS(SELECT 1 FROM cm_classes WHERE id=t.cid AND teacher=?) AND m.active=1 GROUP BY s.topic,s.uid`,
+          args,
+        },
+      ],
+      'read',
+    )
+    check(access.rows[0])
+    return { invite: access.rows[0].invite, people: people.rows, tasks: tasks.rows, sent: sent.rows }
+  }
+  if (action === 'dashboard') {
+    // Students can see assignments and their own work. Teachers see active authors only.
+    const visibility = `FROM cm_topics t LEFT JOIN cm_classes c ON c.id=t.cid
+      LEFT JOIN cm_members m ON m.cid=t.cid AND m.uid=?1 AND m.active=1
+      LEFT JOIN cm_members a ON a.cid=t.cid AND a.uid=t.owner AND a.active=1
+      LEFT JOIN cm_progress g ON g.topic=t.id
+      WHERE (t.cid IS NULL AND t.owner=?1) OR (m.uid IS NOT NULL AND (t.owner IS NULL OR t.owner=?1))
+      OR (c.teacher=?1 AND (a.uid IS NOT NULL OR t.owner=?1))`
+    const [classes, items, members, events] = await db.batch(
+      [
+        {
+          sql: `SELECT c.id,c.title,(SELECT description FROM cm_details WHERE cid=c.id) AS description,(SELECT name FROM cm_users WHERE id=c.teacher) AS teacherName,c.teacher=? AS teaching,m.seat,
+ (SELECT count(*) FROM cm_members WHERE cid=c.id AND active=1) AS students,
+ (SELECT count(*) FROM cm_topics t WHERE t.cid=m.cid AND t.owner IS NULL AND NOT EXISTS
+   (SELECT 1 FROM cm_submissions s WHERE s.uid=m.uid AND s.topic=t.id)) AS pending,
+ (SELECT min(t.due) FROM cm_topics t WHERE t.cid=m.cid AND t.owner IS NULL AND NOT EXISTS
+   (SELECT 1 FROM cm_submissions s WHERE s.uid=m.uid AND s.topic=t.id)) AS deadline
+ FROM cm_classes c LEFT JOIN cm_members m ON m.cid=c.id AND m.uid=? AND m.active=1
+ WHERE c.teacher=? OR m.uid IS NOT NULL ORDER BY c.rowid DESC`,
+          args: [user, user, user],
+        },
+        {
+          sql: `SELECT t.*,coalesce(g.updated,t.created) AS revision,a.name AS author,t.owner=?1 AS mine,coalesce(g.category,'未分類') AS category,
+      coalesce(g.status,CASE WHEN t.cid IS NULL THEN '未完成' ELSE '待審核' END) AS status,g.reason,
+      max(coalesce(g.updated,t.created),coalesce((SELECT max(created) FROM cm_versions WHERE topic=t.id AND uid=coalesce(t.owner,?1)),t.created)) AS updated,
+      (SELECT count(*) FROM cm_versions WHERE topic=t.id AND uid=coalesce(t.owner,?1)) AS versions,
+      (SELECT min(sent) FROM cm_submissions WHERE topic=t.id AND uid=?1) AS firstSent
+      ${visibility} ORDER BY updated DESC`,
+          args: [user],
+        },
+        {
+          sql: `SELECT a.cid,a.name,a.uid=?1 AS me,j.at FROM cm_members a LEFT JOIN cm_joined j ON j.cid=a.cid AND j.uid=a.uid
+      JOIN cm_classes c ON c.id=a.cid WHERE a.active=1 AND (c.teacher=?1 OR EXISTS(SELECT 1 FROM cm_members WHERE cid=a.cid AND uid=?1 AND active=1)) ORDER BY a.seat`,
+          args: [user],
+        },
+        {
+          sql: `SELECT title,kind,at FROM (SELECT t.id,t.title ${visibility}) v JOIN cm_events e ON e.topic=v.id ORDER BY at DESC,e.rowid DESC LIMIT 3`,
+          args: [user],
+        },
+      ],
+      'read',
+    )
+    return { classes: classes.rows, items: items.rows, members: members.rows, events: events.rows }
+  }
   const tx = await db.transaction(reads.includes(action) ? 'read' : 'write')
   const all = async (sql: string, ...args: InValue[]) => (await tx.execute({ sql, args })).rows
   const one = async (sql: string, ...args: InValue[]) => (await all(sql, ...args))[0]
@@ -95,29 +162,29 @@ export async function classroom(
         number,
         p.seat,
       )
+      await all('INSERT OR REPLACE INTO cm_joined VALUES(?,?,?)', c.id, user, clock())
       return c.id
     }
-    if (['invite', 'remove', 'board'].includes(action)) {
+    if (['invite', 'remove'].includes(action)) {
       const c = await access(cid)
       check(c.teacher === user)
       if (action === 'invite')
         return all('UPDATE cm_classes SET invite=? WHERE id=?', p.disable ? null : invite(), cid)
-      if (action === 'remove') return all('UPDATE cm_members SET active=0 WHERE cid=? AND uid=?', cid, uid)
-      return {
-        invite: c.invite,
-        people: await all(
-          `SELECT m.uid,m.name,m.number,m.seat,(SELECT count(*) FROM cm_topics WHERE owner=m.uid AND cid=m.cid) AS practices FROM cm_members m WHERE cid=? AND active=1 ORDER BY seat`,
-          cid,
-        ),
-        tasks: await all(
-          'SELECT id,title,due,url,description FROM cm_topics WHERE cid=? AND owner IS NULL ORDER BY created DESC',
-          cid,
-        ),
-        sent: await all(
-          `SELECT s.topic,s.uid,min(s.sent) AS firstSent FROM cm_submissions s JOIN cm_topics t ON t.id=s.topic JOIN cm_members m ON m.cid=t.cid AND m.uid=s.uid WHERE t.cid=? AND m.active=1 GROUP BY s.topic,s.uid`,
-          cid,
-        ),
+      return all('UPDATE cm_members SET active=0 WHERE cid=? AND uid=?', cid, uid)
+    }
+    if (action === 'leave' || action === 'settings') {
+      const c = await access(cid)
+      if (action === 'leave') {
+        check(c.teacher !== user)
+        return all('UPDATE cm_members SET active=0 WHERE cid=? AND uid=?', cid, user)
       }
+      check(c.teacher === user)
+      await all('UPDATE cm_classes SET title=? WHERE id=?', field(p.title, 80).trim(), cid)
+      return all(
+        'INSERT OR REPLACE INTO cm_details VALUES(?,?)',
+        cid,
+        field(p.description || '', 1000, false),
+      )
     }
     if (action === 'work') {
       if (!cid) {
@@ -141,7 +208,38 @@ export async function classroom(
       const c = cid ? await access(cid) : null
       const task = p.task === true
       if (task) check(c?.teacher === user)
-      else check(c?.teacher !== user)
+      async function record(id: string, created: boolean) {
+        if (task) return
+        const old = await one('SELECT * FROM cm_progress WHERE topic=?', id)
+        const status = cid ? '待審核' : old?.status || '未完成'
+        const now = clock()
+        await all(
+          'INSERT OR REPLACE INTO cm_progress VALUES(?,?,?,?,?)',
+          id,
+          field(p.category ?? old?.category ?? '未分類', 40).trim(),
+          status,
+          '',
+          now,
+        )
+        await all(
+          'INSERT INTO cm_events VALUES(?,?,?)',
+          id,
+          created ? '新增' : cid ? '重新送審' : '編輯',
+          now,
+        )
+        if (created && (p.code || p.notes))
+          await all(
+            'INSERT INTO cm_versions VALUES(?,?,?,?,?,?,?,?)',
+            randomUUID(),
+            id,
+            user,
+            '初始解法',
+            field(p.code || '', 200000, false),
+            field(p.notes || '', 20000, false),
+            '',
+            now,
+          )
+      }
       const url = field(p.url || '', 2000, false).trim()
       check(!url || /^https?:\/\//i.test(url), '網址須以 http 或 https 開頭', 400)
       check(!task || (Number.isSafeInteger(p.due) && p.due > 0), '請設定截止時間', 400)
@@ -156,6 +254,7 @@ export async function classroom(
           task ? p.due : null,
           topic,
         )
+        await record(topic, false)
         return topic
       }
       const id = randomUUID()
@@ -170,17 +269,48 @@ export async function classroom(
         task ? p.due : null,
         clock(),
       )
+      await record(id, true)
       return id
     }
     const t = await one('SELECT * FROM cm_topics WHERE id=?', topic)
     check(t)
     const c = t.cid ? await access(String(t.cid)) : null
-    const teacher = c?.teacher === user
+    const teacher = c?.teacher === user && t.owner !== user
+    if (action === 'complete' || action === 'review') {
+      check(t.owner)
+      const old = await one('SELECT * FROM cm_progress WHERE topic=?', topic)
+      if (action === 'complete') check(!t.cid && t.owner === user && typeof p.done === 'boolean')
+      else {
+        check(
+          c?.teacher === user &&
+            (t.owner === user ||
+              (await one('SELECT 1 FROM cm_members WHERE cid=? AND uid=? AND active=1', t.cid, t.owner))),
+        )
+        check(!old || old.status === '待審核', '狀態已更新，請重新整理', 409)
+        check(typeof p.approve === 'boolean')
+        if (p.revision !== undefined)
+          check(p.revision === (old?.updated ?? t.created), '練習已變更，請重新整理再審核', 409)
+      }
+      const status = t.cid ? (p.approve ? '已核准' : '已退回') : p.done ? '已完成' : '未完成'
+      const at = clock()
+      await all(
+        'INSERT OR REPLACE INTO cm_progress VALUES(?,?,?,?,?)',
+        topic,
+        old?.category || '未分類',
+        status,
+        status === '已退回' ? field(p.reason || '', 1000, false) : '',
+        at,
+      )
+      await all('INSERT INTO cm_events VALUES(?,?,?)', topic, status, at)
+      return status
+    }
     if (teacher) check(await one('SELECT 1 FROM cm_members WHERE cid=? AND uid=? AND active=1', t.cid, uid))
     else check(uid === user)
     check(!t.owner || t.owner === uid)
     if (action === 'deletePractice') {
       check(t.owner === user && !teacher)
+      await all('DELETE FROM cm_progress WHERE topic=?', topic)
+      await all('DELETE FROM cm_events WHERE topic=?', topic)
       await all('DELETE FROM cm_comments WHERE version IN (SELECT id FROM cm_versions WHERE topic=?)', topic)
       await all('DELETE FROM cm_versions WHERE topic=?', topic)
       return all('DELETE FROM cm_topics WHERE id=? AND owner=?', topic, user)
@@ -188,12 +318,26 @@ export async function classroom(
     const visible = teacher && !t.owner ? ' AND s.sent IS NOT NULL' : ''
     const versions =
       ' FROM cm_versions v LEFT JOIN cm_submissions s ON v.id=s.version WHERE v.topic=? AND v.uid=?' + visible
-    if (action === 'history')
-      return all(
+    const history = () =>
+      all(
         'SELECT v.id,v.label,v.created,s.sent' + versions + ' ORDER BY v.created DESC,v.rowid DESC',
         topic,
         uid,
       )
+    if (action === 'history') {
+      const list = await history()
+      if (!p.latest) return list
+      const id = list[0]?.id
+      const latest = id ? await one('SELECT * FROM cm_versions WHERE id=?', id) : null
+      const comments = latest
+        ? await all(
+            'SELECT body,created,author=? AS student FROM cm_comments WHERE version=? ORDER BY created,rowid',
+            uid,
+            id,
+          )
+        : []
+      return { list, latest: latest ? { ...latest, comments } : null }
+    }
     if (action === 'save') {
       check(!teacher && (!p.submit || !t.owner))
       const request = field(p.request, 64)
@@ -201,7 +345,7 @@ export async function classroom(
       const existing = await one('SELECT id,topic,uid FROM cm_versions WHERE id=?', request)
       if (existing) {
         check(existing.topic === topic && existing.uid === user)
-        return request
+        return p.withHistory ? { id: request, list: await history() } : request
       }
       const now = clock()
       await all(
@@ -215,8 +359,16 @@ export async function classroom(
         field(p.analysis, 16000, false),
         now,
       )
+      if (t.owner && t.cid) {
+        await all(
+          "INSERT INTO cm_progress VALUES(?,'未分類','待審核','',?) ON CONFLICT(topic) DO UPDATE SET status='待審核',reason='',updated=excluded.updated",
+          topic,
+          now,
+        )
+        await all("INSERT INTO cm_events VALUES(?,'送審',?)", topic, now)
+      }
       if (p.submit) await all('INSERT INTO cm_submissions VALUES(?,?,?,?)', request, topic, user, now)
-      return request
+      return p.withHistory ? { id: request, list: await history() } : request
     }
     const version = field(p.version, 64)
     const v = await one('SELECT v.*,s.sent' + versions + ' AND v.id=?', topic, uid, version)
