@@ -24,6 +24,7 @@ const props = defineProps<{
   student?: string
   classTitle?: string
 }>()
+const emit = defineEmits(['saved'])
 const scope = { topic: props.topic.id, uid: props.uid }
 const history = ref<any[]>([]),
   version = ref(''),
@@ -84,6 +85,9 @@ async function act(fn: () => Promise<void>) {
 }
 async function load(id: string) {
   const v = await api('version', { ...scope, version: id })
+  applyVersion(id, v)
+}
+function applyVersion(id: string, v: any) {
   loading = true
   version.value = id
   label.value = v.label
@@ -99,9 +103,9 @@ async function load(id: string) {
 }
 function refresh() {
   act(async () => {
-    const list = await api('history', scope)
+    const { list, latest } = await api('history', { ...scope, latest: true })
     history.value = list
-    if (list.length) await load(list[0].id)
+    if (latest) applyVersion(latest.id, latest)
   })
 }
 onMounted(() => {
@@ -119,7 +123,8 @@ function save(submit: boolean) {
       request = crypto.randomUUID()
       lastSubmit = submit
     }
-    const id = await api('save', {
+    const { id, list } = await api('save', {
+      withHistory: true,
       ...scope,
       request,
       submit,
@@ -128,7 +133,6 @@ function save(submit: boolean) {
       notes: notes.value,
       analysis: analysis.value,
     })
-    const list = await api('history', scope)
     history.value = list
     const sent = list.find((v: any) => v.id === id)?.sent
     if (sent && !first.value) first.value = sent
@@ -136,6 +140,7 @@ function save(submit: boolean) {
     comments.value = []
     dirty.value = false
     request = crypto.randomUUID()
+    emit('saved')
     hint.value = sent ? '已繳交' : '已儲存新版本'
   })
 }
@@ -222,7 +227,13 @@ function analyze() {
       </label>
       <p v-if="!student" class="muted">
         {{ busy ? '處理中…' : dirty ? '尚未儲存' : hint || '每次儲存都會新增版本' }}
-        {{ !topic.owner ? ' · 儲存草稿不會繳交' : classTitle ? ' · 班級老師可見' : ' · 僅自己可見' }}
+        {{
+          !topic.owner
+            ? ' · 儲存草稿不會繳交'
+            : classTitle
+              ? ' · 老師可見，儲存新版會重新送審'
+              : ' · 僅自己可見'
+        }}
       </p>
       <div v-if="!student" class="row">
         <button :disabled="busy || !label.trim()" @click="save(false)">

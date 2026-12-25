@@ -556,3 +556,125 @@ aside small {
     overflow: hidden;
   }
 }
+
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 28px;
+  margin-bottom: 22px;
+}
+.rate {
+  display: block;
+  color: var(--accent);
+  font-size: 34px;
+  margin: 10px 0;
+}
+.meter,
+.tools,
+.classInfo,
+.dialog details {
+  margin: 14px 0;
+}
+progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 8px 0;
+}
+.practices {
+  margin-top: 20px;
+}
+.exercise {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.exercise .item {
+  flex: 1 1 210px;
+  width: auto;
+  justify-content: start;
+  border: none;
+  padding: 8px;
+}
+.tools input {
+  flex: 1 1 180px;
+}
+.working,
+.notice {
+  background: var(--tint);
+  color: var(--accent);
+  padding: 10px 16px;
+  border-radius: 10px;
+}
+.working {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+}
+.skeleton {
+  height: 190px;
+  border-radius: 16px;
+  background: repeating-linear-gradient(var(--line) 0 48px, transparent 48px 68px);
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+button {
+  touch-action: manipulation;
+  min-height: 44px;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+  opacity: 0.76;
+}
+.row > *,
+.panel,
+.dialog,
+.item > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shade {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dialog {
+  width: min(510px, 100%);
+  margin: 0;
+}
+.dialog textarea {
+  min-height: 82px;
+}
+select {
+  cursor: pointer;
+  padding-right: 20px;
+}
+@media (max-width: 540px) {
+  .overview {
+    gap: 12px;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .tools input,
+  .exercise .item {
+    flex-basis: 100%;
+  }
+  .tools select {
+    flex: 1;
+  }
+  .practices .tabs button {
+    flex: 1 1 42%;
+  }
+  .classInfo .row {
+    align-items: start;
+  }
+}

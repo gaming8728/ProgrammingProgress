@@ -72,6 +72,8 @@ function renderButton() {
   ready.value = true
 }
 async function start() {
+  loading.value = true
+  warning.value = ''
   try {
     const { user, clientId } = await api('session')
     if (user) {
@@ -84,9 +86,16 @@ async function start() {
     const s = document.createElement('script')
     s.src = 'https://accounts.google.com/gsi/client'
     s.onload = () => {
-      try { showButton() } catch (e) { message(e) }
+      try {
+        showButton()
+      } catch (e) {
+        message(e)
+      }
     }
-    s.onerror = () => (warning.value = '無法載入 Google 登入，請檢查網路或內容封鎖設定後重試。')
+    s.onerror = () => {
+      if (!account.value || expired.value)
+        warning.value = '無法載入 Google 登入，請檢查網路或內容封鎖設定後重試。'
+    }
     document.head.appendChild(s)
   } catch (e) {
     message(e)
@@ -110,7 +119,7 @@ onMounted(start)
     <div class="wrap row">
       <strong class="logo"><CodeXml />CodeMentor</strong><span class="spacer"></span
       ><span v-if="!expired" class="muted">{{ name }}</span
-      ><button class="icon" aria-label="切換明暗" @click="toggleTheme">
+      ><button class="icon" title="切換明暗" aria-label="切換明暗" @click="toggleTheme">
         <Sun v-if="dark" /><Moon v-else /></button
       ><button v-if="account" class="plain" @click="logout"><LogOut />登出</button>
     </div>
@@ -127,7 +136,8 @@ onMounted(start)
             : '管理班級作業、記錄解題思路，和老師一起回顧每一次修改。'
         }}
       </p>
-      <p v-if="loading">正在確認登入狀態…</p>
+      <div v-if="loading" class="skeleton" aria-label="正在確認登入狀態"></div>
+      <button v-else-if="!googleId" @click="start">重新連線</button>
       <div ref="loginBox" class="google"></div>
       <div role="status" aria-live="polite">{{ status }}</div>
       <div v-if="!loading && googleId" class="row">

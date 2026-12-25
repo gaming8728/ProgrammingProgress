@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/private", "destination": "/index.html" },
+    { "source": "/classes/:id", "destination": "/index.html" }
+  ]
+}
