@@ -204,7 +204,33 @@ function statusOf(t: Topic) {
     )
   return (t as Practice).status
 }
-function enter(c?: Class, index = 0) {
+const assignments = computed(() => {
+  const b = board.value
+  if (!b) return []
+  const byTopic = new Map<string, Map<string, string>>()
+  for (const s of b.sent) {
+    if (!byTopic.has(s.topic)) byTopic.set(s.topic, new Map())
+    byTopic.get(s.topic)!.set(s.uid, normal(s.status))
+  }
+  return b.tasks.map((task) => {
+    const submissions = byTopic.get(task.id)
+    const roster = b.people.map((person) => ({ person, status: submissions?.get(person.uid) || '待繳交' }))
+    const count = (status: string) => roster.filter((r) => r.status === status).length
+    return {
+      task,
+      roster,
+      missing: count('待繳交'),
+      pending: count('待審核'),
+      approved: count('已核准'),
+      revise: count('需修正'),
+    }
+  })
+})
+function changeTab(index: number) {
+  section.value = index
+  route()
+}
+function enter(c?: Class, index = c?.teaching ? 3 : 0) {
   section.value = index
   run(() => showClass(c))
 }
@@ -263,7 +289,7 @@ async function sync() {
 function route(replace = false) {
   const path = page.value === 'home' ? '/' : current.value ? '/classes/' + current.value.id : '/private'
   const q = new URLSearchParams()
-  if (current.value?.teaching && section.value) q.set('tab', String(section.value))
+  if (current.value?.teaching && section.value !== 3) q.set('tab', String(section.value))
   if (stateTab.value !== '全部') q.set('status', stateTab.value)
   if (student.value) q.set('student', student.value.uid)
   if (selected.value) q.set('topic', selected.value.id)
@@ -291,7 +317,7 @@ async function restore() {
     return
   }
   await showClass(c, undefined, false)
-  section.value = [1, 2, 3].includes(Number(q.get('tab'))) ? Number(q.get('tab')) : 0
+  section.value = c?.teaching && !['0', '1', '2'].includes(q.get('tab') || '') ? 3 : Number(q.get('tab')) || 0
   const person = board.value?.people.find((p) => p.uid === q.get('student'))
   if (person) await showClass(c, person, false)
   const key = normal(q.get('status') || '全部')
@@ -400,6 +426,7 @@ function close() {
   if (new URLSearchParams(location.search).has('join')) history.replaceState(null, '', location.pathname)
 }
 function practice(cat = '') {
+  if (teachingMode.value || current.value || page.value !== 'work') return
   open('新增練習')
   form.value = { cid: ctx.value.cid, category: cat || '陣列' }
   try {
@@ -519,6 +546,7 @@ function send() {
       const id = await api(modal.value === '建立班級' ? 'create' : 'join', f)
       await sync()
       close()
+      section.value = teachingMode.value ? 3 : 0
       await showClass(classes.value.find((c) => c.id === id))
       return
     }
@@ -699,7 +727,6 @@ const assigning = computed(() => modal.value.includes('作業'))
           </div>
           <button v-if="!teachingMode" class="plain" @click="open('加入班級')">加入班級</button>
           <button v-if="teachingMode" class="primary" @click="open('建立班級')"><Plus />建立班級</button>
-          <button v-else class="primary" @click="practice()"><Plus />新增練習</button>
         </div>
         <p v-if="teachingMode && !classes.length">尚未建立班級。建立班級後即可邀請學生、指派全班作業。</p>
         <section v-if="teachers.length" class="panel metrics">
@@ -781,7 +808,14 @@ const assigning = computed(() => modal.value.includes('作業'))
             <button class="primary" @click="newAssignment">指派作業</button>
           </div>
         </div>
-        <nav class="row tabs">
+        <nav class="row tabs" aria-label="班級功能">
+          <button
+            class="plain"
+            :class="{ chosen: section === 3 }"
+            @click="changeTab(3)"
+          >
+            班級作業 ({{ board.tasks.length }})
+          </button>
           <button
             v-for="(text, i) in [
               '審核佇列 (' + reviews.length + ')',
@@ -790,28 +824,12 @@ const assigning = computed(() => modal.value.includes('作業'))
             ]"
             class="plain"
             :class="{ chosen: section === i }"
-            @click="
-              () => {
-                section = i
-                route()
-              }
-            "
+            @click="changeTab(i)"
           >
             {{ text }}
           </button>
         </nav>
         <section class="panel" v-if="section === 0">
-          <button
-            class="plain"
-            @click="
-              () => {
-                section = 3
-                route()
-              }
-            "
-          >
-            班級作業：已完成 {{ summary(current).text }} →
-          </button>
           <p v-if="!reviews.length">目前沒有待審核項目</p>
           <div class="line" v-for="r in reviews">
             <div class="spacer">
@@ -861,20 +879,47 @@ const assigning = computed(() => modal.value.includes('作業'))
             ><button class="danger" @click="archive">封存班級</button>
           </div>
         </section>
-        <section v-else class="panel">
-          <h2>班級作業</h2>
-          <div v-for="t in board.tasks" class="line">
-            <div class="spacer">
-              {{ t.title }}
-              <p>
-                {{ time(t.due) }} 截止 · 已核准
-                {{ board.sent.filter((x) => x.topic === t.id && x.status === '已核准').length }}/{{
-                  current.students
-                }}
-              </p>
-            </div>
-            <button @click="editTopic(t, true)">編輯作業</button>
+        <section v-else class="stack">
+          <div v-if="!assignments.length" class="panel">
+            <h2>還沒有作業</h2>
+            <p>點選「指派作業」發布第一份作業，全班學生就能開始作答。</p>
           </div>
+          <article v-for="a in assignments" :key="a.task.id" class="panel stack assignment">
+            <div class="row">
+              <div class="spacer">
+                <h2>{{ a.task.title }}</h2>
+                <p>
+                  {{ time(a.task.due) }} 截止
+                  <span class="danger" v-if="a.task.due < Date.now()"> · 已截止</span>
+                </p>
+              </div>
+              <button @click="editTopic(a.task, true)">編輯作業</button>
+            </div>
+            <div>
+              <strong>已繳交 {{ a.roster.length - a.missing }} / {{ a.roster.length }} 人</strong>
+              <progress
+                aria-label="繳交進度"
+                :max="a.roster.length || 1"
+                :value="a.roster.length - a.missing"
+              />
+              <div class="row">
+                <span>未繳 {{ a.missing }}</span
+                ><span>待審核 {{ a.pending }}</span> <span>需修正 {{ a.revise }}</span
+                ><span>已核准 {{ a.approved }}</span>
+              </div>
+            </div>
+            <details v-if="a.roster.length">
+              <summary>查看繳交名單與批改</summary>
+              <div class="line" v-for="r in a.roster" :key="r.person.uid">
+                <span class="spacer">{{ r.person.seat }}　{{ r.person.name }}</span>
+                <StatusPill :status="r.status" />
+                <button v-if="r.status !== '待繳交'" @click="inspect(r.person, a.task)">
+                  {{ r.status === '待審核' ? '查看批改' : '查看版本' }}
+                </button>
+              </div>
+            </details>
+            <p v-else>尚無學生加入，請到班級設定複製邀請連結。</p>
+          </article>
         </section>
       </template>
       <section v-else-if="student" class="panel">
@@ -904,9 +949,7 @@ const assigning = computed(() => modal.value.includes('作業'))
                 }}
               </p>
             </div>
-            <button class="primary" @click="practice()">
-              <Plus />{{ current ? '新增練習' : '新增私人練習' }}
-            </button>
+            <button v-if="!current" class="primary" @click="practice()"><Plus />新增私人練習</button>
           </div>
         </div>
         <template v-if="current"

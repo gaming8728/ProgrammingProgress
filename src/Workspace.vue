@@ -71,10 +71,18 @@ const first = ref(props.topic.firstSent),
   hint = ref(''),
   language = ref(assignment?.config.language || 'typescript'),
   preview = ref(!!props.student)
+const filePicker = ref<HTMLInputElement>()
 const filename = ref(''),
   input = ref(''),
   output = ref(''),
   running = ref(false)
+const submittingWork = !props.student && !props.topic.owner
+const missing = computed(() => {
+  if (!filename.value)
+    return code.value.trim() ? '請選擇最新的程式檔。線上編輯後需重新選檔。' : '請先選擇程式檔'
+  if (assignment.config.required && !notes.value.trim()) return '請填寫解題思路'
+  return ''
+})
 function detect(file: string) {
   return /\.py$/i.test(file) ? 'python' : file.endsWith('.c') ? 'c' : 'cpp'
 }
@@ -92,6 +100,7 @@ async function upload(event: Event) {
     if (code.value && code.value !== source && !confirm('以檔案內容取代目前程式碼？')) return
     code.value = source
     filename.value = file.name
+    if (submittingWork) label.value = file.name.slice(0, 80)
     language.value = detect(file.name)
     dirty.value = true
     request = crypto.randomUUID()
@@ -256,7 +265,7 @@ function save(submit: boolean) {
     dirty.value = false
     request = crypto.randomUUID()
     emit('saved')
-    hint.value = sent ? '已繳交' : '已儲存新版本'
+    hint.value = sent ? '已繳交' : submittingWork ? '草稿已儲存，尚未繳交此版本。' : '已儲存新版本'
   })
 }
 function send() {
@@ -340,20 +349,15 @@ function review(approve: boolean) {
       >
       <template v-else
         ><small>{{ dirty ? '尚未儲存' : hint || (version ? '已儲存' : '') }}</small>
-        <button
-          v-if="!topic.owner || !classTitle"
-          class="plain"
-          :disabled="busy || !label.trim()"
-          @click="save(false)"
-        >
+        <button v-if="!classTitle" class="plain" :disabled="busy || !label.trim()" @click="save(false)">
           儲存新版本
         </button>
         <button @click="drawer?.showModal()"><History />版本 {{ number ? 'v' + number : '' }}</button>
         <button
-          v-if="classTitle"
+          v-if="classTitle && topic.owner"
           class="primary"
-          :disabled="busy || (!topic.owner && !filename) || !label.trim() || !code.trim()"
-          @click="save(!topic.owner)"
+          :disabled="busy || !label.trim() || !code.trim()"
+          @click="save(false)"
         >
           送出審核
         </button></template
@@ -401,7 +405,49 @@ function review(approve: boolean) {
           <pre>{{ cases[0]?.input }} → {{ cases[0]?.expected }}</pre>
         </div></template
       >
-      <label
+      <section v-if="submittingWork" class="submission stack soft panel">
+        <h2>繳交作業</h2>
+        <div>
+          <strong>程式檔</strong>
+          <p>Python、C 或 C++ · UTF-8 · 最多 800 KB</p>
+          <input
+            ref="filePicker"
+            type="file"
+            hidden
+            accept=".py,.c,.cpp,.cc,.cxx"
+            :disabled="busy"
+            @change="upload"
+          />
+          <div class="row">
+            <button :disabled="busy" @click="filePicker?.click()">
+              {{ filename ? '更換檔案' : '選擇程式檔' }}
+            </button>
+            <strong class="spacer">{{ filename }}</strong>
+          </div>
+        </div>
+        <label
+          >解題思路{{ assignment.config.required ? '（必填）' : '（選填）' }}
+          <textarea
+            v-model="notes"
+            :disabled="busy"
+            rows="3"
+            placeholder="你用了什麼方法？為什麼這樣做？"
+            maxlength="20000"
+          />
+        </label>
+        <p role="status">
+          {{
+            hint === '已繳交' ? '已繳交，等待老師批改。' : hint || missing || '已備妥，繳交後老師就能查看這個版本。'
+          }}
+        </p>
+        <button class="primary" :disabled="busy || !!missing || hint === '已繳交'" @click="save(true)">
+          {{ hint === '已繳交' ? '已繳交' : first ? '重新繳交' : '繳交作業' }}
+        </button>
+        <button class="plain" :disabled="busy || !code.trim()" @click="save(false)">
+          儲存草稿（僅自己可見）
+        </button>
+      </section>
+      <label v-else
         >{{ student ? '學生' : '我的' }}解題思路 {{ assignment.config.required ? '（必填）' : ''
         }}<textarea v-model="notes" :readonly="!!student" :disabled="busy" rows="5" maxlength="20000" />
       </label>
@@ -413,7 +459,13 @@ function review(approve: boolean) {
           ><small>送出題名和程式碼，請勿包含密碼或金鑰。</small></template
         >
       </details>
-      <section v-if="classTitle" class="stack">
+      <section
+        v-if="
+          classTitle &&
+          (student || comments.length || history.some((v) => v.id === version && v.sent) || topic.owner)
+        "
+        class="stack"
+      >
         <h2>{{ student ? '撰寫批改回饋' : '老師批改紀錄' }}</h2>
         <p v-for="c in comments" class="description soft panel">
           {{ c.student ? '學生' : '老師' }} · {{ time(c.created) }}<br />{{ c.body }}
@@ -484,10 +536,8 @@ function review(approve: boolean) {
           執行測試
         </button>
       </div>
-      <details v-if="!student" class="files" :open="!topic.owner && !filename">
-        <summary>
-          {{ !topic.owner && !filename ? '送審前請上傳 Python、C 或 C++ 原始檔' : '版本名稱與檔案上傳' }}
-        </summary>
+      <details v-if="!student && topic.owner" class="files">
+        <summary>版本名稱與檔案上傳</summary>
         <div class="row">
           <label class="spacer">版本名稱<input v-model="label" :disabled="busy" maxlength="80" /></label
           ><input type="file" accept=".py,.c,.cpp,.cc,.cxx" :disabled="busy" @change="upload" />
