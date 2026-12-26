@@ -7,7 +7,7 @@ import ProgressCard from './ProgressCard.vue'
 defineProps<{ name: string; dark: boolean; linkable: boolean }>()
 defineEmits(['theme', 'logout', 'bind'])
 import { account, mode, api, time, message, warning } from './lib/client'
-import { defaults, encode, decode } from './lib/assignment'
+import { defaults, encode, decode, validLink } from './lib/assignment'
 import TopicFields from './TopicFields.vue'
 import Workspace from './Workspace.vue'
 type Class = {
@@ -453,6 +453,8 @@ function validate() {
     if (!f.title) err.title = '請填寫標題'
     if (!modal.value.includes('班級') && !f.category?.trim()) err.category = '請填寫分類'
     if (modal.value.includes('作業') && !f.due) err.due = '請設定截止時間'
+    if (modal.value.includes('作業') && settings.value.testUrl && !validLink(settings.value.testUrl))
+      err.testUrl = '請填寫完整的 http 或 https 網址'
     if (f.url) {
       try {
         if (!/^https?:$/.test(new URL(f.url).protocol)) throw Error()

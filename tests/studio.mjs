@@ -102,8 +102,15 @@ try {
   await check('create')
   assert.equal(await page.getByRole('button', { name: '新增自主練習' }).count(), 0)
   await see('全班必交')
-  await page.locator('.settings summary').click()
+  await page.getByText('本機測資（選填）').click()
   await click('新增測資')
+  await page.getByLabel('題目連結').fill('https://example.org/problem')
+  await page.getByLabel('測資或評分網站連結').fill('https://example.org/test')
+  await page.getByLabel('輸入 1').fill('21')
+  await page.getByLabel('預期輸出').fill('42')
+  await click('新增測資')
+  await page.getByLabel('輸入 2').fill('5')
+  await page.getByLabel('預期輸出').last().fill('11')
   await page.getByLabel('作業標題').fill('二分搜尋')
   await click('儲存草稿')
   await click('指派作業')
@@ -137,6 +144,51 @@ try {
     await page.locator('.line').filter({ hasText: '陣列雙指標練習' }).filter({ hasText: '待審核' }).count(),
     1,
   )
+  await page.locator('.line').filter({ hasText: '二分搜尋' }).first().getByRole('button').click()
+  await see('選擇程式檔')
+  assert.equal(await page.getByText('開啟測資或評分網站').getAttribute('href'), 'https://example.org/test')
+  await page.locator('input[accept*=".py"]').setInputFiles({
+    name: 'double.py',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('print(int(input())*2)'),
+  })
+  await see('double.py')
+  const calls = []
+  const observe = (req) => {
+    if (req.url().endsWith('/api/app')) calls.push(req.url())
+  }
+  page.on('request', observe)
+  await click('執行測試')
+  await page.getByText('1/2 通過').waitFor({ timeout: 45000 })
+  await page.getByText('測資 2 · 未通過').click()
+  assert.deepEqual(await page.locator('.local-tests details').last().locator('pre').allTextContents(), [
+    '5',
+    '11',
+    '10\n',
+  ])
+  page.off('request', observe)
+  assert.deepEqual(calls, [])
+  const buffer = await page.locator('.local-tests').screenshot()
+  await page
+    .locator('input[accept*="image/png"]')
+    .setInputFiles({ name: 'result.png', mimeType: 'image/png', buffer })
+  await see('更換截圖')
+  await check('upload')
+  await click('繳交作業')
+  await see('已繳交，等待老師批改')
+  await click('移除截圖')
+  await click('儲存草稿')
+  await see('版本 v2')
+  await click('班級教室')
+  await click('登出')
+  await click('示範帳號：老師')
+  await click('登入教室')
+  await click('前往審核佇列')
+  await page.locator('.line').filter({ hasText: '二分搜尋' }).getByRole('button').click()
+  await see('學生提供的評分截圖')
+  await click('放大評分截圖')
+  assert.ok(await page.locator('.result-view img').evaluate((img) => img.naturalWidth > 0))
+  await click('關閉截圖')
   assert.deepEqual(errors, [])
 } finally {
   server.close()

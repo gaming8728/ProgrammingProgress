@@ -543,6 +543,32 @@ summary:has(svg) {
 .assignment summary {
   color: var(--primary);
 }
+.result-thumb {
+  display: block;
+  width: 100%;
+  padding: 4px;
+  margin-top: 8px;
+  cursor: zoom-in;
+}
+.result-thumb img, .result-view img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+  max-height: 180px;
+  object-fit: contain;
+}
+.result-view img {
+  max-height: 80dvh;
+  margin-top: 12px;
+}
+.local-tests pre {
+  white-space: pre-wrap;
+  padding: 8px;
+  background: var(--paper);
+}
+.local-tests summary {
+  padding: 6px 0;
+}
 .submission.stack {
   padding: 16px;
   gap: 12px;

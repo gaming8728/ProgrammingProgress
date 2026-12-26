@@ -71,6 +71,42 @@ const first = ref(props.topic.firstSent),
   hint = ref(''),
   language = ref(assignment?.config.language || 'typescript'),
   preview = ref(!!props.student)
+const screenshot = ref('')
+const resultDialog = ref<HTMLDialogElement>()
+const imagePicker = ref<HTMLInputElement>()
+function attachResult(event: Event) {
+  const el = event.target as HTMLInputElement
+  const file = el.files?.[0]
+  el.value = ''
+  if (!file) return
+  act(async () => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10000000)
+      throw Error('請選擇 10 MB 內的 PNG、JPG 或 WebP 截圖')
+    const bitmap = await createImageBitmap(file).catch(() => {
+      throw Error('無法讀取圖片，請重新選擇截圖')
+    })
+    try {
+      const canvas = document.createElement('canvas')
+      const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height))
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      for (const quality of [0.9, 0.75, 0.55]) {
+        const image = canvas.toDataURL('image/jpeg', quality)
+        if (image.startsWith('data:image/jpeg;') && image.length <= 1000000) {
+          screenshot.value = image
+          return
+        }
+      }
+      throw Error('截圖過大，請裁切至評分區域後再試')
+    } finally {
+      bitmap.close()
+    }
+  })
+}
 const filePicker = ref<HTMLInputElement>()
 const filename = ref(''),
   input = ref(''),
@@ -148,7 +184,7 @@ let request = crypto.randomUUID(),
   loading = false,
   lastSubmit = false
 watch(
-  [label, code, notes, analysis],
+  [label, code, notes, analysis, screenshot],
   () => {
     if (!loading) {
       dirty.value = true
@@ -163,7 +199,9 @@ watch(
   () => {
     if (!loading) {
       analysis.value = ''
+      const hadFile = !!filename.value
       filename.value = ''
+      if (hadFile) screenshot.value = ''
     }
   },
   { flush: 'sync' },
@@ -209,6 +247,7 @@ function applyVersion(id: string, v: any) {
   version.value = id
   label.value = v.label
   code.value = v.code
+  screenshot.value = v.screenshot || ''
   filename.value = v.filename || ''
   language.value = filename.value ? detect(filename.value) : assignment?.config.language || 'typescript'
   notes.value = v.notes
@@ -251,6 +290,7 @@ function save(submit: boolean) {
       label: label.value,
       code: code.value,
       filename: filename.value,
+      screenshot: screenshot.value || undefined,
       notes: notes.value,
       analysis: analysis.value,
     })
@@ -294,6 +334,7 @@ const drawer = ref<HTMLDialogElement>(),
 const number = computed(() =>
   version.value ? history.value.length - history.value.findIndex((v) => v.id === version.value) : 0,
 )
+const actual = ref<string[]>([])
 const scores = ref<boolean[]>([]),
   elapsed = ref(0)
 const cases = assignment.config.cases
@@ -305,9 +346,13 @@ function suite() {
     const item = cases[scores.value.length]
     if (!item) return
     run(item.input, (result) => {
+      actual.value[scores.value.length] = result.startsWith('結束代碼 0\n')
+        ? result.slice(result.indexOf('\n') + 1)
+        : result
       scores.value.push(
         result.startsWith('結束代碼 0\n') &&
-          result.split('\n').slice(1).join('\n').trim() === item.expected.trim(),
+          actual.value[scores.value.length]!.replaceAll('\r\n', '\n').trim() ===
+            item.expected.replaceAll('\r\n', '\n').trim(),
       )
       elapsed.value = Math.round(performance.now() - start)
       next()
@@ -399,6 +444,13 @@ function review(approve: boolean) {
         <a v-if="topic.url" :href="topic.url" target="_blank" rel="noopener noreferrer"
           ><ExternalLink />開啟題目</a
         >
+        <a
+          v-if="assignment.config.testUrl"
+          :href="assignment.config.testUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          ><ExternalLink />開啟測資或評分網站</a
+        >
         <p v-if="topic.due">{{ time(topic.due) }} 截止</p>
         <div v-if="cases.length" class="soft panel">
           <strong>範例測資</strong>
@@ -425,6 +477,61 @@ function review(approve: boolean) {
             <strong class="spacer">{{ filename }}</strong>
           </div>
         </div>
+        <div v-if="cases.length" class="local-tests">
+          <button v-if="!running" :disabled="busy || !filename || !supported" @click="suite">
+            執行測試（{{ cases.length }} 筆）
+          </button>
+          <button
+            v-else
+            @click="
+              () => {
+                stop('已停止')
+                scores = []
+              }
+            "
+          >
+            停止執行
+          </button>
+          <p role="status">
+            {{
+              running
+                ? '本機執行中，首次需下載約 26–29 MB…'
+                : scores.length
+                  ? scores.filter(Boolean).length + '/' + cases.length + ' 通過'
+                  : '測試只在這台裝置執行，結果不會送給老師。'
+            }}
+          </p>
+          <details v-for="(pass, i) in scores" :key="i">
+            <summary :class="{ danger: !pass }">測資 {{ i + 1 }} · {{ pass ? '通過' : '未通過' }}</summary>
+            輸入
+            <pre>{{ cases[i]?.input || '（空白）' }}</pre>
+            預期輸出
+            <pre>{{ cases[i]?.expected || '（空白）' }}</pre>
+            實際輸出
+            <pre>{{ actual[i] || '（空白）' }}</pre>
+          </details>
+        </div>
+        <div>
+          <strong>網站評分截圖（選填）</strong>
+          <p>PNG、JPG 或 WebP，最多 10 MB。請先遮住個人資料。</p>
+          <input
+            hidden
+            ref="imagePicker"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            :disabled="busy"
+            @change="attachResult"
+          />
+          <button v-if="screenshot" class="result-thumb" @click="resultDialog?.showModal()">
+            <img :src="screenshot" alt="放大評分截圖" />
+          </button>
+          <div class="row">
+            <button :disabled="busy" @click="imagePicker?.click()">
+              {{ screenshot ? '更換截圖' : '選擇截圖' }}
+            </button>
+            <button v-if="screenshot" :disabled="busy" @click="screenshot = ''">移除截圖</button>
+          </div>
+        </div>
         <label
           >解題思路{{ assignment.config.required ? '（必填）' : '（選填）' }}
           <textarea
@@ -437,7 +544,9 @@ function review(approve: boolean) {
         </label>
         <p role="status">
           {{
-            hint === '已繳交' ? '已繳交，等待老師批改。' : hint || missing || '已備妥，繳交後老師就能查看這個版本。'
+            hint === '已繳交'
+              ? '已繳交，等待老師批改。'
+              : hint || missing || '已備妥，繳交後老師就能查看這個版本。'
           }}
         </p>
         <button class="primary" :disabled="busy || !!missing || hint === '已繳交'" @click="save(true)">
@@ -447,7 +556,17 @@ function review(approve: boolean) {
           儲存草稿（僅自己可見）
         </button>
       </section>
-      <label v-else
+      <section v-if="student && screenshot">
+        <h2>學生提供的評分截圖</h2>
+        <button class="result-thumb" @click="resultDialog?.showModal()">
+          <img :src="screenshot" alt="放大評分截圖" />
+        </button>
+      </section>
+      <dialog class="result-view" ref="resultDialog" @click.self="resultDialog?.close()">
+        <button @click="resultDialog?.close()">關閉截圖</button>
+        <img v-if="screenshot" :src="screenshot" alt="網站評分結果" />
+      </dialog>
+      <label v-if="!submittingWork"
         >{{ student ? '學生' : '我的' }}解題思路 {{ assignment.config.required ? '（必填）' : ''
         }}<textarea v-model="notes" :readonly="!!student" :disabled="busy" rows="5" maxlength="20000" />
       </label>
@@ -532,7 +651,11 @@ function review(approve: boolean) {
         >
           <Copy />
         </button>
-        <button v-if="cases.length && supported" :disabled="running || !code.trim()" @click="suite">
+        <button
+          v-if="!submittingWork && cases.length && supported"
+          :disabled="running || !code.trim()"
+          @click="suite"
+        >
           執行測試
         </button>
       </div>
@@ -580,7 +703,7 @@ function review(approve: boolean) {
           {{
             running
               ? '執行中…'
-              : scores.length
+              : scores.length && !submittingWork
                 ? scores.filter(Boolean).length + '/' + cases.length + ' 通過 · ' + elapsed + 'ms'
                 : '測試案例 · ' + cases.length + ' 筆'
           }}　展開測資

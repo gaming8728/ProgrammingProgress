@@ -43,7 +43,27 @@ defineEmits<{ remove: [] }>()
       </select></label
     >
   </div>
+  <label>題目連結<input type="url" placeholder="https://" v-model.trim="form.url" maxlength="2000" /></label>
+  <label v-if="assigning"
+    >測資或評分網站連結（選填）<input
+      type="url"
+      placeholder="https://"
+      v-model.trim="settings.testUrl"
+      maxlength="2000"
+    /><small class="danger">{{ errors.testUrl }}</small></label
+  >
   <label>題目說明<textarea rows="6" v-model="form.description" maxlength="4000" /></label>
+  <details class="settings">
+    <summary>本機測資（選填） · {{ settings.cases.length }} 筆</summary>
+    <p>每筆填入標準輸入和預期輸出。學生可在自己的瀏覽器執行，所有測資都會公開給學生。</p>
+    <div class="row" v-for="(test, i) in settings.cases">
+      <label class="spacer">輸入 {{ i + 1 }}<textarea v-model="test.input" /></label>
+      <label class="spacer">預期輸出<textarea v-model="test.expected" /></label>
+      <button type="button" @click="settings.cases.splice(i, 1)">移除</button>
+    </div>
+    <button type="button" @click="settings.cases.push({ input: '', expected: '' })">＋ 新增測資</button>
+    <small>{{ encode(form.description, settings).length }} / 4000 字（含說明與設定）</small>
+  </details>
   <details class="settings">
     <summary>更多設定（選填）</summary>
     <label
@@ -54,15 +74,9 @@ defineEmits<{ remove: [] }>()
       </select></label
     >
     <label>起始程式碼<textarea class="starter" v-model="settings.starter" /></label>
-    <h3>自動測試案例</h3>
-    <div class="row" v-for="(test, i) in settings.cases">
-      <label class="spacer">輸入 {{ i + 1 }}<textarea v-model="test.input" /></label
-      ><label class="spacer">預期輸出<textarea v-model="test.expected" /></label
-      ><button type="button" @click="settings.cases.splice(i, 1)">移除</button>
-    </div>
-    <button type="button" @click="settings.cases.push({ input: '', expected: '' })">＋ 新增測資</button>
+
     <label v-if="assigning"><input type="checkbox" v-model="settings.required" /> 強制填寫解題思路</label>
-    <label>題目連結<input type="url" v-model.trim="form.url" maxlength="2000" /></label>
+
     <label v-if="modal === '新增練習'">備註<textarea v-model="form.notes" /></label>
     <small>{{ encode(form.description, settings).length }} / 4000 字（含說明與設定）</small>
   </details>
