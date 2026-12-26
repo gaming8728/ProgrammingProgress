@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, nextTick } from 'vue'
-import { CodeXml, LogOut, Moon, Sun } from '@lucide/vue'
+import { CodeXml, Eye, Moon, Sun } from '@lucide/vue'
 import Classroom from './Classroom.vue'
 import { account, expired, api, message, warning } from './lib/client'
 const name = ref(''),
@@ -149,7 +149,7 @@ async function logout() {
   if (!confirm('確定登出？尚未儲存的內容將會捨棄。')) return
   try {
     await api('logout')
-    location.replace(location.pathname)
+    location.replace('/')
   } catch (e) {
     message(e)
   }
@@ -172,25 +172,19 @@ const samples = [
 ] as const
 </script>
 <template>
-  <header>
+  <header v-if="!account || expired">
     <div class="wrap row">
-      <strong class="logo"><CodeXml />CodeMentor</strong><span class="spacer"></span
-      ><span v-if="!expired" class="muted">{{ name }}</span
-      ><button class="icon" title="切換明暗" aria-label="切換明暗" @click="toggleTheme">
-        <Sun v-if="dark" /><Moon v-else /></button
-      ><button v-if="account && !expired && canLink && ready" @click="bind">綁定 Google</button
-      ><button v-if="account" class="plain" @click="logout"><LogOut />登出</button>
+      <strong class="logo"><CodeXml />CodeMentor</strong><span class="spacer" /><button
+        title="切換明暗"
+        @click="toggleTheme"
+      >
+        <Sun v-if="dark" /><Moon v-else />
+      </button>
     </div>
   </header>
-  <section v-show="linking && !expired" class="wrap panel">
-    請選擇要綁定的 Google 帳號
-    <div ref="linkBox"></div>
-    {{ status }}
-  </section>
-  <div v-if="warning" class="alert" role="alert" @click="warning = ''">{{ warning }}　×</div>
+  <div v-if="warning" class="alert" role="alert" @click="warning = ''">{{ warning }} ×</div>
   <main v-show="!account || expired" class="landing wrap">
-    <section>
-      <small>CODEMENTOR　/　程式學習教室</small>
+    <section class="stack">
       <h1>{{ expired ? '重新登入，繼續編輯' : '每一版，都是進步。' }}</h1>
       <p>
         {{
@@ -199,73 +193,96 @@ const samples = [
             : '管理班級作業、記錄解題思路，和老師一起回顧每一次修改。'
         }}
       </p>
-      <div v-if="loading" class="skeleton" aria-label="正在確認登入狀態"></div>
-      <button v-else-if="!googleId && warning" @click="start">重新連線</button>
-      <form v-if="!loading" @submit.prevent="signIn" class="panel">
-        <div class="switch" v-if="!account">
+      <div class="panel stack login">
+        <p v-if="loading">確認登入狀態…</p>
+        <button v-else-if="!googleId && warning" @click="start">重新連線</button>
+        <form v-if="!loading" @submit.prevent="signIn" class="stack">
+          <div class="switch" v-if="!account">
+            <button
+              v-for="(title, i) in ['登入帳號', '註冊帳號']"
+              type="button"
+              :class="{ chosen: register === !!i }"
+              :disabled="sending"
+              @click="register !== !!i && switchForm()"
+            >
+              {{ title }}
+            </button>
+          </div>
+          <label
+            >{{ register ? 'Gmail 地址' : 'Email'
+            }}<input
+              v-model.trim="login"
+              required
+              autocomplete="username"
+              inputmode="email"
+              autocapitalize="none"
+              :spellcheck="false"
+              :type="register ? 'email' : 'text'"
+              :pattern="register ? '[a-zA-Z0-9.]+@[gG][mM][aA][iI][lL][.][cC][oO][mM]' : undefined"
+              :title="register ? '請使用 @gmail.com 地址' : '信箱或帳號'"
+              placeholder="name@gmail.com"
+          /></label>
+          <label
+            >密碼<input
+              v-model="password"
+              :type="visible ? 'text' : 'password'"
+              required
+              :minlength="register ? 10 : 7"
+              maxlength="128"
+              :autocomplete="register ? 'new-password' : 'current-password'"
+              :placeholder="register ? '10–128 字元' : '請輸入密碼'" /><button
+              class="plain eye"
+              type="button"
+              :aria-pressed="visible"
+              @click="visible = !visible"
+            >
+              <Eye :aria-label="visible ? '隱藏密碼' : '顯示密碼'" /></button
+          ></label>
+          <label v-if="register"
+            >確認密碼<input
+              v-model="confirmation"
+              :type="visible ? 'text' : 'password'"
+              required
+              autocomplete="new-password"
+              maxlength="128"
+              placeholder="再次輸入密碼"
+          /></label>
+          <div v-if="register && confirmation && confirmation !== password" role="alert">
+            兩次輸入的密碼不一致
+          </div>
+
+          <div class="row">
+            <button class="primary" :disabled="sending || (register && password !== confirmation)">
+              {{ register ? '建立帳號' : '登入教室' }}
+            </button>
+          </div>
+        </form>
+        <div ref="loginBox" class="google"></div>
+        <div role="status" aria-live="polite">{{ status }}</div>
+        <div v-if="!loading && googleId" class="row">
+          <button v-if="!ready" class="plain" @click="start">重新載入 Google 登入</button>
+          <button v-else class="plain" @click="renderButton()">重試登入</button>
+          <button v-if="!account" class="plain" @click="switchLogin">
+            {{ popup ? '改用瀏覽器登入' : '改用彈出式視窗' }}
+          </button>
+        </div>
+
+        <div v-if="!register && !account" class="row">
           <button
-            v-for="(title, i) in ['登入帳號', '註冊帳號']"
-            type="button"
-            :class="{ chosen: register === !!i }"
+            v-for="role in ['student', 'teacher']"
             :disabled="sending"
-            @click="register !== !!i && switchForm()"
+            @click="
+              () => {
+                login = role + '@code.mentor'
+                password = role
+                warning = ''
+              }
+            "
           >
-            {{ title }}
+            示範帳號：{{ role === 'student' ? '學生' : '老師' }}
           </button>
         </div>
-        <label
-          >{{ register ? 'Gmail 地址' : '登入帳號'
-          }}<input
-            v-model.trim="login"
-            required
-            autocomplete="username"
-            inputmode="email"
-            autocapitalize="none"
-            :spellcheck="false"
-            :type="register ? 'email' : 'text'"
-            :pattern="register ? '[a-zA-Z0-9.]+@[gG][mM][aA][iI][lL][.][cC][oO][mM]' : undefined"
-            title="請使用 @gmail.com 地址"
-            placeholder="name@gmail.com"
-        /></label>
-        <label
-          >密碼<input
-            v-model="password"
-            :type="visible ? 'text' : 'password'"
-            required
-            :minlength="register ? 10 : 7"
-            maxlength="128"
-            :autocomplete="register ? 'new-password' : 'current-password'"
-            :placeholder="register ? '10–128 字元' : '請輸入密碼'"
-        /></label>
-        <label v-if="register"
-          >確認密碼<input
-            v-model="confirmation"
-            :type="visible ? 'text' : 'password'"
-            required
-            autocomplete="new-password"
-            maxlength="128"
-            placeholder="再次輸入密碼"
-        /></label>
-        <div v-if="register && confirmation && confirmation !== password" role="alert">
-          兩次輸入的密碼不一致
-        </div>
-        <button type="button" :aria-pressed="visible" @click="visible = !visible">
-          {{ visible ? '隱藏密碼' : '顯示密碼' }}
-        </button>
-        <div class="row">
-          <button class="primary" :disabled="sending || (register && password !== confirmation)">
-            {{ register ? '建立帳號' : '登入' }}
-          </button>
-        </div>
-      </form>
-      <div ref="loginBox" class="google"></div>
-      <div role="status" aria-live="polite">{{ status }}</div>
-      <div v-if="!loading && googleId" class="row">
-        <button v-if="!ready" class="plain" @click="start">重新載入 Google 登入</button>
-        <button v-else class="plain" @click="renderButton()">重試登入</button>
-        <button v-if="!account" class="plain" @click="switchLogin">
-          {{ popup ? '改用瀏覽器登入' : '改用彈出式視窗' }}
-        </button>
+        <center v-if="!register">使用註冊信箱或示範帳號登入</center>
       </div>
     </section>
     <section class="panel sample">
@@ -275,21 +292,49 @@ const samples = [
           :class="{ chosen: i === demo }"
           @click="demo = i"
         >
-          v{{ i + 1 }}
-        </button>
+          v{{ i + 1 }}</button
+        ><span v-if="demo === 2" class="badge 已核准">已核准</span>
       </div>
       <pre><em>// v{{demo+1}} · {{samples[demo]![0]}}</em>
 function solve(a, target) {
 <span v-for="(line,i) in samples[demo]![1].split('\n')"><b>{{i+2}}</b>  {{line}}<br></span>}</pre>
       <div class="row">
-        <strong>版本回顧</strong><span class="spacer" /><span class="badge">{{
-          demo === 2 ? '老師已核准' : '已儲存'
-        }}</span>
+        <div class="spacer">
+          <strong>學生解題思路</strong>
+          <p>
+            {{
+              ['逐對比對兩數之和。', '用索引查找差值。', '從陣列兩端向中間逼近，將時間複雜度降至 O(n)。'][
+                demo
+              ]
+            }}
+          </p>
+        </div>
+        <div class="spacer">
+          <strong>老師批改回饋</strong>
+          <p>
+            {{
+              ['試著減少重複比對。', '還能利用排序特性節省空間嗎？', '邊界條件很清楚，這版可以直接通過！'][
+                demo
+              ]
+            }}
+          </p>
+        </div>
       </div>
-      <button v-for="(v, i) in samples" class="snapshot" :class="{ chosen: demo === i }" @click="demo = i">
-        v{{ i + 1 }}　{{ v[0] }}
-      </button>
     </section>
   </main>
-  <div v-if="account" v-show="!expired" id="classroom"><Classroom /></div>
+  <div v-if="account" v-show="!expired">
+    <Classroom
+      :name="name"
+      :dark="dark"
+      :linkable="canLink && ready"
+      @theme="toggleTheme"
+      @logout="logout"
+      @bind="bind"
+      ><div v-show="linking" class="panel">
+        請選擇要綁定的 Google 帳號
+        <div ref="linkBox" />
+        {{ status }}
+      </div></Classroom
+    >
+  </div>
 </template>

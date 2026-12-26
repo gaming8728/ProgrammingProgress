@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const copyText = (text: string) => navigator.clipboard.writeText(text)
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { Send, Save, Sparkles, Copy, ExternalLink } from '@lucide/vue'
+import { ArrowLeft, History, X, Sparkles, Copy, ExternalLink } from '@lucide/vue'
 import { decode } from './lib/assignment'
 import Prism from 'prismjs'
 import 'prismjs/components/prism-typescript'
@@ -10,7 +10,7 @@ import 'prismjs/components/prism-c'
 import 'prismjs/components/prism-cpp'
 import 'prismjs/themes/prism-tomorrow.css'
 import { analyzeCodeWithAI } from './lib/aiAnalyzer'
-import { api, message, warning, state, time } from './lib/client'
+import { api, message, warning, time } from './lib/client'
 const props = defineProps<{
   topic: {
     id: string
@@ -21,18 +21,19 @@ const props = defineProps<{
     due: number
     firstSent: number | null
   }
-  review?: { status: string }
-  saving: boolean
+  status: string
+  seat?: number
+  revision?: number
   uid: string
   student?: string
   classTitle?: string
 }>()
-const emit = defineEmits(['saved', 'approve', 'reject'])
-const assignment = props.topic.owner ? undefined : decode(props.topic.description)
+const emit = defineEmits(['saved', 'back', 'reviewed'])
+const assignment = decode(props.topic.description)
 const testIndex = ref(-1)
 const test = computed(() => assignment?.config.cases[testIndex.value])
 const previous = ref<string>()
-const compare = ref(true)
+const compare = ref(!!props.student)
 const gutter = ref<HTMLElement>()
 const diff = computed(() => {
   const a = previous.value?.split('\n') ?? [],
@@ -59,7 +60,7 @@ const scope = { topic: props.topic.id, uid: props.uid }
 const history = ref<any[]>([]),
   version = ref(''),
   label = ref('初始解法'),
-  code = ref(''),
+  code = ref(assignment.config.starter || ''),
   notes = ref(''),
   analysis = ref(''),
   comment = ref(''),
@@ -106,18 +107,29 @@ function stop(result = '') {
   output.value = result
 }
 onUnmounted(() => stop())
-watch([code, input, language], () => stop(), { flush: 'sync' })
-function run() {
+watch(
+  [code, input, language],
+  () => {
+    stop()
+    scores.value = []
+  },
+  { flush: 'sync' },
+)
+function run(sample = input.value, done?: (s: string) => void) {
+  const finish = (s: string) => {
+    stop(s)
+    done?.(s)
+  }
   try {
     worker = new Worker(new URL('./runner.ts', import.meta.url), { type: 'module' })
     running.value = true
     output.value = '本機執行中，首次需下載約 26–29 MB…'
-    worker.onmessage = (e) => stop(e.data)
-    worker.onerror = (e) => stop(e.message || '無法載入執行環境')
-    timer = window.setTimeout(() => stop('執行逾時'), 60000)
-    worker.postMessage({ language: language.value, code: code.value, input: input.value })
+    worker.onmessage = (e) => finish(e.data)
+    worker.onerror = (e) => finish(e.message || '無法載入執行環境')
+    timer = window.setTimeout(() => finish('執行逾時'), 60000)
+    worker.postMessage({ language: language.value, code: code.value, input: sample })
   } catch (e) {
-    stop(String(e))
+    finish(String(e))
   }
 }
 const highlight = computed(() =>
@@ -173,7 +185,7 @@ async function load(id: string) {
 function applyVersion(id: string, v: any) {
   previous.value = undefined
   const prior = history.value[history.value.findIndex((x) => x.id === id) + 1]
-  if (props.student && prior)
+  if (prior)
     api('version', { ...scope, version: prior.id })
       .then((v) => {
         if (version.value === id) previous.value = v.code
@@ -183,6 +195,8 @@ function applyVersion(id: string, v: any) {
       })
   loading = true
   stop()
+  invalid.value = false
+  scores.value = []
   version.value = id
   label.value = v.label
   code.value = v.code
@@ -234,6 +248,9 @@ function save(submit: boolean) {
     history.value = list
     const sent = list.find((v: any) => v.id === id)?.sent
     if (sent && !first.value) first.value = sent
+    previous.value = undefined
+    compare.value = false
+    if (sent || (props.topic.owner && props.classTitle)) currentStatus.value = '待審核'
     version.value = id
     comments.value = []
     dirty.value = false
@@ -255,243 +272,297 @@ function analyze() {
     analysis.value = '時間 ' + r.timeComplexity + '　空間 ' + r.spaceComplexity + '\n' + r.aiSuggestion
   })
 }
+
+import StatusPill from './StatusPill.vue'
+const currentStatus = ref(props.status)
+const reviewable = computed(
+  () =>
+    currentStatus.value === '待審核' &&
+    (version.value === history.value[0]?.id || (!!props.topic.owner && !history.value.length)),
+)
+const drawer = ref<HTMLDialogElement>(),
+  invalid = ref(false)
+const number = computed(() =>
+  version.value ? history.value.length - history.value.findIndex((v) => v.id === version.value) : 0,
+)
+const scores = ref<boolean[]>([]),
+  elapsed = ref(0)
+const cases = assignment.config.cases
+const supported = computed(() => ['python', 'cpp', 'c'].includes(language.value))
+function suite() {
+  const start = performance.now()
+  scores.value = []
+  function next() {
+    const item = cases[scores.value.length]
+    if (!item) return
+    run(item.input, (result) => {
+      scores.value.push(
+        result.startsWith('結束代碼 0\n') &&
+          result.split('\n').slice(1).join('\n').trim() === item.expected.trim(),
+      )
+      elapsed.value = Math.round(performance.now() - start)
+      next()
+    })
+  }
+  next()
+}
+function review(approve: boolean) {
+  invalid.value = !approve && !comment.value.trim()
+  if (invalid.value) return
+  act(async () => {
+    await api('review', {
+      ...scope,
+      approve,
+      reason: comment.value.trim(),
+      version: version.value,
+      revision: props.revision,
+    })
+    comment.value = ''
+    busy.value = false
+    emit('reviewed')
+  })
+}
 </script>
 <template>
-  <small>{{ classTitle || '私人練習' }}　/　{{ student || '我的解題紀錄' }}</small>
-  <div class="row heading">
-    <h1>{{ topic.title }}</h1>
-    <a v-if="topic.url" :href="topic.url" target="_blank" rel="noopener noreferrer"
-      ><ExternalLink />開啟題目</a
-    ><span class="spacer" /><span v-if="topic.due" :class="state(first, topic.due)"
-      >{{ time(topic.due) }} 截止 · {{ state(first, topic.due) }}</span
-    >
-  </div>
-  <div class="split">
-    <aside>
-      <section class="panel">
-        <h2>題目說明 {{ assignment?.config.category }}</h2>
-        <p class="description">{{ assignment?.text ?? topic.description }}</p>
-        <p v-for="(x, n) in assignment?.config.cases" class="description">
-          測資 {{ n + 1 }} · 輸入 {{ x.input }} 預期 {{ x.expected }}
-        </p>
-        <h2>{{ student ? '學生' : '我的' }}解題思路 {{ assignment?.config.required ? '（必填）' : '' }}</h2>
-        <label
-          >解題筆記<textarea
-            v-model="notes"
-            :readonly="!!student"
-            :disabled="busy"
-            rows="4"
-            maxlength="20000"
-          />
-        </label>
-      </section>
-      <section v-if="classTitle" class="panel">
-        <h2>版本留言</h2>
-        <p v-if="!version || (!topic.owner && !history.find((v) => v.id === version)?.sent)">
-          請先{{ topic.owner ? '儲存版本' : '繳交作業' }}再留言。
-        </p>
-        <template v-else
-          ><p v-for="c in comments" :key="c.created" class="description">
-            <small>{{ c.student ? '學生' : '老師' }} · {{ time(c.created) }}</small
-            >{{ c.body }}
-          </p>
-          <div class="row" v-if="student">
-            <button
-              v-for="tag in ['時間複雜度佳', '邊界條件清楚', '請補註解']"
-              :disabled="busy"
-              @click="comment = (comment + ' ' + tag).trim().slice(0, 4000)"
-            >
-              {{ tag }}
-            </button>
-          </div>
-          <textarea
-            aria-label="留言"
-            placeholder="留言給對方…"
-            v-model="comment"
-            rows="3"
-            maxlength="4000"
-            :disabled="busy"
-          /><button :disabled="busy || !comment.trim() || dirty" @click="send">送出留言</button
-          ><small v-if="dirty">請先儲存，留言會保留供新版使用。</small></template
+  <header>
+    <div class="row context">
+      <button class="plain" @click="emit('back')">
+        <ArrowLeft />{{ student ? '班級批改' : classTitle ? '班級教室' : '私人練習' }}
+      </button>
+      <strong class="spacer"
+        >{{ topic.title }}{{ student ? ' · ' + student + '（座號 ' + seat + '）' : '' }}</strong
+      ><StatusPill :status="currentStatus" />
+      <template v-if="student"
+        ><template v-if="reviewable"
+          ><button class="danger" :disabled="busy" @click="review(false)">退回修正</button
+          ><button class="primary" :disabled="busy" @click="review(true)">核准通過</button></template
+        ></template
+      >
+      <template v-else
+        ><small>{{ dirty ? '尚未儲存' : hint || (version ? '已儲存' : '') }}</small>
+        <button
+          v-if="!topic.owner || !classTitle"
+          class="plain"
+          :disabled="busy || !label.trim()"
+          @click="save(false)"
         >
-      </section>
-      <section class="panel analysis">
-        <h2>複雜度分析</h2>
+          儲存新版本
+        </button>
+        <button @click="drawer?.showModal()"><History />版本 {{ number ? 'v' + number : '' }}</button>
+        <button
+          v-if="classTitle"
+          class="primary"
+          :disabled="busy || (!topic.owner && !filename) || !label.trim() || !code.trim()"
+          @click="save(!topic.owner)"
+        >
+          送出審核
+        </button></template
+      >
+    </div>
+  </header>
+  <main class="split" :class="{ review: student }">
+    <aside class="panel stack">
+      <component
+        :is="student ? 'details' : 'dialog'"
+        ref="drawer"
+        class="versions"
+        @click.self="!student && drawer?.close()"
+      >
+        <summary v-if="student">共 {{ history.length }} 版 · 目前檢視 v{{ number }}</summary>
+        <div v-else class="row">
+          <h2 class="spacer">版本歷程 · 共 {{ history.length }} 版</h2>
+          <button title="關閉" @click="drawer?.close()"><X /></button>
+        </div>
+        <button
+          class="line plain"
+          v-for="(v, i) in history"
+          :class="{ chosen: version === v.id }"
+          :disabled="busy"
+          @click="
+            () => {
+              choose(v.id)
+              !student && drawer?.close()
+            }
+          "
+        >
+          <code>v{{ history.length - i }}</code
+          >{{ v.label }} {{ v.sent ? '· 已送審' : '' }} <small>{{ time(v.created) }}</small>
+        </button>
+      </component>
+      <template v-if="!student"
+        ><h2>題目說明 · {{ assignment.config.category }}</h2>
+        <p class="description">{{ assignment.text || topic.title }}</p>
+        <a v-if="topic.url" :href="topic.url" target="_blank" rel="noopener noreferrer"
+          ><ExternalLink />開啟題目</a
+        >
+        <p v-if="topic.due">{{ time(topic.due) }} 截止</p>
+        <div v-if="cases.length" class="soft panel">
+          <strong>範例測資</strong>
+          <pre>{{ cases[0]?.input }} → {{ cases[0]?.expected }}</pre>
+        </div></template
+      >
+      <label
+        >{{ student ? '學生' : '我的' }}解題思路 {{ assignment.config.required ? '（必填）' : ''
+        }}<textarea v-model="notes" :readonly="!!student" :disabled="busy" rows="5" maxlength="20000" />
+      </label>
+      <details>
+        <summary>複雜度分析</summary>
         <p class="description">{{ analysis || '尚無分析結果' }}</p>
         <template v-if="!student"
           ><button :disabled="busy || !code.trim()" @click="analyze"><Sparkles />Gemini 分析</button
           ><small>送出題名和程式碼，請勿包含密碼或金鑰。</small></template
         >
+      </details>
+      <section v-if="classTitle" class="stack">
+        <h2>{{ student ? '撰寫批改回饋' : '老師批改紀錄' }}</h2>
+        <p v-for="c in comments" class="description soft panel">
+          {{ c.student ? '學生' : '老師' }} · {{ time(c.created) }}<br />{{ c.body }}
+        </p>
+        <template
+          v-if="
+            student ? reviewable : version && (topic.owner || history.find((v) => v.id === version)?.sent)
+          "
+        >
+          <div v-if="student" class="row">
+            <button
+              v-for="tag in ['時間複雜度佳', '邊界條件清楚', '請補註解']"
+              :disabled="busy"
+              @click="comment = (comment + ' ' + tag).trim().slice(0, 1000)"
+            >
+              {{ tag }}
+            </button>
+          </div>
+          <textarea
+            v-model="comment"
+            :disabled="busy"
+            :maxlength="student ? 1000 : 4000"
+            rows="5"
+            :placeholder="student ? '填寫修改建議…' : '留言給老師…'"
+          />
+          <p v-if="invalid && !comment.trim()" class="danger" role="alert">
+            退回修正前，請先填寫給學生的修改建議。
+          </p>
+          <button v-if="!student" :disabled="busy || !comment.trim() || dirty" @click="send">送出留言</button>
+        </template>
       </section>
     </aside>
-    <div>
-      <div class="row" v-if="review">
-        <span class="badge">{{ review.status }}</span
-        ><template v-if="review.status === '待審核' && (!history.length || version === history[0]?.id)"
-          ><button :disabled="saving || busy" @click="$emit('reject')">退回修正</button
-          ><button class="primary" :disabled="saving || busy" @click="$emit('approve')">
-            核准通過
-          </button></template
+    <section class="console">
+      <div class="row tools">
+        <code class="spacer"
+          >{{ filename || 'solve' }}
+          {{ compare && previous !== undefined ? 'v' + (number - 1) + ' → v' + number : '' }}</code
         >
-      </div>
-      <section v-if="student && !version" class="panel empty">
-        {{ busy ? '讀取中…' : '尚無可審閱的版本。' }} <button @click="refresh">重新讀取</button>
-      </section>
-      <div v-else>
-        <section class="panel">
-          <div class="row">
-            <h2>程式碼</h2>
-            <span class="spacer" /><select :disabled="!!filename" v-model="language" aria-label="語法高亮">
-              <option v-for="l in ['typescript', 'javascript', 'python', 'cpp', 'c']" :key="l">
-                {{ l }}
-              </option>
-            </select>
-            <button v-if="!student" @click="preview = !preview">{{ preview ? '編輯' : '預覽' }}</button>
-            <button
-              class="icon"
-              aria-label="複製"
-              @click="
-                act(async () => {
-                  await copyText(code)
-                  hint = '已複製'
-                })
-              "
-            >
-              <Copy />
-            </button>
-          </div>
-          <label v-if="!student"
-            >上傳程式檔案（Python、C、C++）<input
-              type="file"
-              accept=".py,.c,.cpp,.cc,.cxx"
-              :disabled="busy"
-              @change="upload"
-          /></label>
-          <p v-if="filename">{{ filename }}</p>
-          <small v-else-if="!topic.owner && !student">正式繳交前請上傳檔案，修改程式碼後須重新上傳。</small>
-          <label v-if="!student">版本名稱<input v-model="label" :disabled="busy" maxlength="80" /></label>
-
-          <button v-if="student && previous !== undefined" @click="compare = !compare">
-            {{ compare ? '查看原始碼' : '比較上一版' }}
-          </button>
-          <small v-if="student">{{ hint }}</small>
-          <pre
-            class="diff"
-            v-if="student && compare && previous !== undefined"
-          ><span v-for="r in diff" :class="{added:r.sign==='+',removed:r.sign==='-'}">{{String(r.num).padStart(4)}} {{r.sign}} {{r.line}}<br></span></pre>
-          <div v-else class="source">
-            <pre ref="gutter">{{
-              code
-                .split('\n')
-                .map((_, n) => n + 1)
-                .join('\n')
-            }}</pre>
-            <pre
-              v-if="preview"
-              class="editor"
-              wrap="off"
-              @scroll="gutter && (gutter.scrollTop = ($event.target as HTMLElement).scrollTop)"
-            ><code v-html="highlight"/></pre>
-            <textarea
-              v-else
-              class="editor"
-              wrap="off"
-              @scroll="gutter && (gutter.scrollTop = ($event.target as HTMLElement).scrollTop)"
-              aria-label="程式碼"
-              v-model="code"
-              :disabled="busy"
-              spellcheck="false"
-              placeholder="// 從這裡開始寫程式"
-              maxlength="200000"
-            />
-          </div>
-          <p v-if="!student" class="muted">
-            {{ busy ? '處理中…' : dirty ? '尚未儲存' : hint || '每次儲存都會新增版本' }}
-            {{
-              !topic.owner
-                ? ' · 儲存草稿不會繳交'
-                : classTitle
-                  ? ' · 老師可見，儲存新版會重新送審'
-                  : ' · 僅自己可見'
-            }}
-          </p>
-          <div v-if="!student" class="row">
-            <button :disabled="busy || !label.trim()" @click="save(false)">
-              <Save />{{ topic.owner ? '儲存版本' : '儲存草稿' }}
-            </button>
-            <button
-              v-if="!topic.owner"
-              :disabled="busy || !filename || !code.trim() || !label.trim()"
-              class="primary"
-              @click="save(true)"
-            >
-              <Send />{{ first ? '重新繳交' : '繳交作業' }}
-            </button>
-          </div>
-
-          <section v-if="!student">
-            <h3>測試案例</h3>
-            <div class="row">
-              <button
-                v-for="(x, n) in assignment?.config.cases"
-                :class="{ chosen: n === testIndex }"
-                @click="() => {
-                  testIndex = n
-                  input = x.input
-                  stop()
-                }"
-              >
-                案例 {{ n + 1 }}
-              </button>
-            </div>
-            <div>
-              <label
-                >標準輸入<textarea
-                  v-model="input"
-                  rows="3"
-                  maxlength="32000"
-                  placeholder="輸入測資，每行一筆"
-                ></textarea>
-              </label>
-              <button v-if="running" @click="stop('已停止')">停止執行</button>
-              <small v-else-if="!filename">上傳 Python、C 或 C++ 檔後可執行測試</small
-              ><button v-else @click="run">本機測試</button>
-              <pre
-                v-if="output"
-                role="status"
-                style="white-space: pre-wrap; overflow: auto; max-height: 18rem"
-                >{{ output }}</pre
-              >
-            </div>
-
-            <p v-if="test">
-              預期輸出 {{ test.expected }}
-              <b v-if="output && !running && input === test.input">{{
-                output.startsWith('結束代碼 0\n') &&
-                output.split('\n').slice(1).join('\n').trim() === test.expected.trim()
-                  ? '通過'
-                  : '未通過'
-              }}</b>
-            </p>
-          </section>
-        </section>
-      </div>
-    </div>
-    <aside class="panel timeline">
-      <h2>{{ student ? '學生修改歷程' : '版本回顧' }}</h2>
-      <small v-if="!history.length">尚無版本</small>
-      <div class="row tabs">
+        <select v-if="!student" :disabled="!!filename" v-model="language" aria-label="語法高亮">
+          <option v-for="l in ['typescript', 'javascript', 'python', 'cpp', 'c']">{{ l }}</option>
+        </select>
         <button
-          v-for="(v, i) in history"
-          :key="v.id"
-          :disabled="busy"
-          :class="{ chosen: version === v.id }"
-          @click="choose(v.id)"
+          v-if="!student"
+          @click="
+            () => {
+              compare = false
+              preview = !preview
+            }
+          "
         >
-          v{{ history.length - i }} · {{ v.label }} {{ v.sent ? '✓' : '' }}
-          <small>{{ time(v.created) }}</small>
+          {{ preview ? '編輯' : '預覽' }}
+        </button>
+        <button v-if="previous !== undefined" @click="compare = !compare">
+          {{ compare ? '查看原始碼' : '對照 v' + (number - 1) }}
+        </button>
+        <button
+          title="複製"
+          @click="
+            act(async () => {
+              await copyText(code)
+              hint = '已複製'
+            })
+          "
+        >
+          <Copy />
+        </button>
+        <button v-if="cases.length && supported" :disabled="running || !code.trim()" @click="suite">
+          執行測試
         </button>
       </div>
-    </aside>
-  </div>
+      <details v-if="!student" class="files" :open="!topic.owner && !filename">
+        <summary>
+          {{ !topic.owner && !filename ? '送審前請上傳 Python、C 或 C++ 原始檔' : '版本名稱與檔案上傳' }}
+        </summary>
+        <div class="row">
+          <label class="spacer">版本名稱<input v-model="label" :disabled="busy" maxlength="80" /></label
+          ><input type="file" accept=".py,.c,.cpp,.cc,.cxx" :disabled="busy" @change="upload" />
+        </div>
+      </details>
+      <p v-if="student && !version">尚無可審閱的版本。<button @click="refresh">重新讀取</button></p>
+      <pre
+        class="diff"
+        v-if="compare && previous !== undefined"
+      ><span v-for="r in diff" :class="{added:r.sign==='+',removed:r.sign==='-'}">{{String(r.num).padStart(4)}} {{r.sign}} {{r.line}}<br></span></pre>
+      <div v-else class="source">
+        <pre ref="gutter">{{
+          code
+            .split('\n')
+            .map((_, n) => n + 1)
+            .join('\n')
+        }}</pre>
+        <pre
+          v-if="preview"
+          class="editor"
+          wrap="off"
+          @scroll="gutter && (gutter.scrollTop = ($event.target as HTMLElement).scrollTop)"
+        ><code v-html="highlight"/></pre>
+        <textarea
+          v-else
+          class="editor"
+          wrap="off"
+          @scroll="gutter && (gutter.scrollTop = ($event.target as HTMLElement).scrollTop)"
+          aria-label="程式碼"
+          v-model="code"
+          :disabled="busy"
+          spellcheck="false"
+          placeholder="// 從這裡開始寫程式"
+          maxlength="200000"
+        />
+      </div>
+
+      <details class="tests">
+        <summary>
+          {{
+            running
+              ? '執行中…'
+              : scores.length
+                ? scores.filter(Boolean).length + '/' + cases.length + ' 通過 · ' + elapsed + 'ms'
+                : '測試案例 · ' + cases.length + ' 筆'
+          }}　展開測資
+        </summary>
+        <div class="row" v-for="(x, i) in cases">
+          <button
+            @click="
+              () => {
+                testIndex = i
+                input = x.input
+              }
+            "
+          >
+            案例 {{ i + 1 }}</button
+          ><code>{{ x.input }} → {{ x.expected }}</code
+          >{{ scores[i] === undefined ? '' : scores[i] ? '通過' : '未通過' }}
+        </div>
+        <label>標準輸入<textarea v-model="input" rows="2" maxlength="32000" /></label>
+        <button
+          v-if="running"
+          @click="
+            () => {
+              stop('已停止')
+              scores = []
+            }
+          "
+        >
+          停止執行</button
+        ><button v-else :disabled="!supported || !code.trim()" @click="run()">本機測試</button>
+        <p v-if="test">預期輸出 {{ test.expected }}</p>
+        <pre>{{ output }}</pre>
+      </details>
+    </section>
+  </main>
 </template>

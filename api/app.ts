@@ -133,7 +133,7 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
             profile = { id, name: login.split('@')[0] }
           } else {
             check(row && timingSafeEqual(key, Buffer.from(String(row.secret), 'hex')), '帳號或密碼錯誤', 400)
-            profile = { id: String(row.uid), name: login }
+            profile = { id: String(row.uid), name: demo ? (address.startsWith('teacher') ? 'teacher' : '林小安') : login }
           }
         }
         const token = randomBytes(32).toString('hex')

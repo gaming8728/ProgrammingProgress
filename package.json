@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "demo": "node --import tsx server/dev.ts --demo",
     "dev": "node --env-file=.env --import tsx server/dev.ts",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/api.test.ts",
+    "test:studio": "npm run build && node --import tsx tests/studio.mjs",
     "test:ui": "npm run build && node tests/ui.mjs",
     "db:setup": "node --env-file=.env --import tsx server/setup.ts"
   },

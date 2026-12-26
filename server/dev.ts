@@ -1,7 +1,10 @@
 import { createServer } from 'vite'
-import handler from '../api/app.js'
+import productionHandler from '../api/app.js'
 import { createServer as http } from 'node:http'
 
+const handler = process.argv.includes('--demo')
+  ? await (await import('./demo.js')).demoHandler()
+  : productionHandler
 const vite = await createServer({ server: { middlewareMode: true } })
 http(async (req, res) => {
   if (req.url !== '/api/app') return vite.middlewares(req, res)

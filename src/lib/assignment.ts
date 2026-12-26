@@ -1,6 +1,7 @@
 export function defaults() {
   return {
     language: 'python',
+    starter: '',
     required: false,
     category: '',
     cases: [] as { input: string; expected: string }[],
