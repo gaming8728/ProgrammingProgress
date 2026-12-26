@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { encode, type defaults } from './lib/assignment'
 defineProps<{
-  teaching: boolean
   assigning: boolean
   classes: { id: string; title: string; teaching: number }[]
   categories: string[]
@@ -10,19 +9,9 @@ defineProps<{
 }>()
 const form = defineModel<Record<string, any>>('form', { required: true })
 const settings = defineModel<ReturnType<typeof defaults>>('settings', { required: true })
-defineEmits<{ mode: [kind: string]; remove: [] }>()
+defineEmits<{ remove: [] }>()
 </script>
 <template>
-  <div v-if="teaching && !form.topic" class="switch">
-    <button
-      v-for="(kind, i) in ['指派作業', '新增練習']"
-      type="button"
-      :class="{ chosen: modal === kind }"
-      @click="$emit('mode', kind)"
-    >
-      {{ i ? '新增自主練習' : '指派全班作業' }}
-    </button>
-  </div>
   <p>
     {{
       assigning

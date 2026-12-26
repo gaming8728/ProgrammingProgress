@@ -6,7 +6,7 @@ import StatusPill from './StatusPill.vue'
 import ProgressCard from './ProgressCard.vue'
 defineProps<{ name: string; dark: boolean; linkable: boolean }>()
 defineEmits(['theme', 'logout', 'bind'])
-import { account, api, time, message, warning } from './lib/client'
+import { account, mode, api, time, message, warning } from './lib/client'
 import { defaults, encode, decode } from './lib/assignment'
 import TopicFields from './TopicFields.vue'
 import Workspace from './Workspace.vue'
@@ -38,8 +38,26 @@ type Board = {
   tasks: Topic[]
   sent: { uid: string; topic: string; status: string; firstSent: number }[]
 }
-const classes = ref<Class[]>([]),
-  current = ref<Class>(),
+const modeKey = 'classroom-mode:' + account.value
+const teachingMode = computed(() => mode.value === 'teacher')
+const allClasses = ref<Class[]>([])
+const classes = computed(() => allClasses.value.filter((c) => !!c.teaching === teachingMode.value))
+function setMode(next: 'teacher' | 'student') {
+  mode.value = next
+  try {
+    localStorage.setItem(modeKey, next)
+  } catch {
+    warning.value = '無法記住模式選擇'
+  }
+}
+function switchMode() {
+  run(async () => {
+    await home()
+    setMode(teachingMode.value ? 'student' : 'teacher')
+    await sync()
+  })
+}
+const current = ref<Class>(),
   board = ref<Board>(),
   student = ref<Person>(),
   topics = ref<Topic[]>([]),
@@ -215,7 +233,21 @@ function jump(t: Practice) {
 }
 async function sync() {
   const data = await api('dashboard')
-  classes.value = data.classes
+  allClasses.value = data.classes
+  if (!mode.value) {
+    let saved
+    try {
+      saved = localStorage.getItem(modeKey)
+    } catch {
+      /* Storage unavailable */
+    }
+    mode.value =
+      saved === 'teacher' || saved === 'student'
+        ? saved
+        : allClasses.value.some((c) => c.teaching)
+          ? 'teacher'
+          : 'student'
+  }
   items.value = data.items.map((t: Practice) => ({
     ...t,
     status: t.owner ? normal(t.status) : t.firstSent ? normal(t.status || '待審核') : '待繳交',
@@ -254,7 +286,7 @@ function pick(t: Topic) {
 async function restore() {
   const q = new URLSearchParams(location.search)
   const c = classes.value.find((x) => location.pathname === '/classes/' + x.id)
-  if (!c && location.pathname !== '/private') {
+  if (!c && (teachingMode.value || location.pathname !== '/private')) {
     await home(false)
     return
   }
@@ -296,7 +328,7 @@ async function home(push = true) {
   if (push) route()
 }
 async function showClass(c?: Class, s?: Person, push = true) {
-  if (s && !c?.teaching) return
+  if (!!c?.teaching !== teachingMode.value || (s && !c?.teaching)) return
   const teaching = c?.teaching && !s
 
   student.value = s
@@ -434,6 +466,8 @@ onMounted(() =>
   run(async () => {
     const code = new URLSearchParams(location.search).get('join')
     window.addEventListener('popstate', pop)
+    mode.value = ''
+    if (code) setMode('student')
     await sync()
     if (!code) await restore()
     if (code) {
@@ -452,7 +486,7 @@ function newAssignment() {
     const saved = sessionStorage.getItem(draftKey.value)
     if (saved) {
       const draft = JSON.parse(saved)
-      if (draft.kind) modal.value = draft.kind
+      if (draft.kind !== '指派作業') return
       form.value = draft.form
       settings.value = draft.settings
     }
@@ -604,7 +638,12 @@ const assigning = computed(() => modal.value.includes('作業'))
         <nav class="row">
           <button class="plain" :class="{ chosen: page === 'home' || current }" @click="run(() => home())">
             我的教室</button
-          ><button class="plain" :class="{ chosen: page === 'work' && !current }" @click="enter()">
+          ><button
+            v-if="!teachingMode"
+            class="plain"
+            :class="{ chosen: page === 'work' && !current }"
+            @click="enter()"
+          >
             私人練習
           </button>
         </nav>
@@ -646,12 +685,23 @@ const assigning = computed(() => modal.value.includes('作業'))
       <template v-if="page === 'home'">
         <div class="row">
           <h1 class="spacer">我的教室</h1>
-          <button class="plain" @click="open('加入班級')">加入班級</button>
-          <button v-if="teachers.length || !classes.length" class="primary" @click="open('建立班級')">
-            <Plus />建立班級
-          </button>
+          <div class="switch" role="group" aria-label="切換模式">
+            <button
+              v-for="(label, i) in ['學生模式', '老師模式']"
+              :key="label"
+              :aria-pressed="teachingMode === !!i"
+              :class="{ chosen: teachingMode === !!i }"
+              :disabled="busy"
+              @click="teachingMode !== !!i && switchMode()"
+            >
+              {{ label }}
+            </button>
+          </div>
+          <button v-if="!teachingMode" class="plain" @click="open('加入班級')">加入班級</button>
+          <button v-if="teachingMode" class="primary" @click="open('建立班級')"><Plus />建立班級</button>
           <button v-else class="primary" @click="practice()"><Plus />新增練習</button>
         </div>
+        <p v-if="teachingMode && !classes.length">尚未建立班級。建立班級後即可邀請學生、指派全班作業。</p>
         <section v-if="teachers.length" class="panel metrics">
           <button v-for="(m, i) in metrics" class="plain" @click="metric(i)">
             <div>
@@ -661,7 +711,7 @@ const assigning = computed(() => modal.value.includes('作業'))
             <span>{{ m[2] }} →</span>
           </button>
         </section>
-        <section v-if="!teachers.length || todo.length" class="panel">
+        <section v-if="!teachingMode" class="panel">
           <div class="row">
             <h2 class="spacer">待處理事項</h2>
             共 {{ todo.length }} 項
@@ -677,7 +727,7 @@ const assigning = computed(() => modal.value.includes('作業'))
             {{ t.status === '需修正' ? '前往修正' : '開始作答' }} →
           </button>
         </section>
-        <section v-if="!teachers.length" class="panel row">
+        <section v-if="!teachingMode" class="panel row">
           <div class="spacer">
             個人進度（僅計算自己的練習與作業）
             <h2>已完成 {{ total.text }}</h2>
@@ -687,7 +737,7 @@ const assigning = computed(() => modal.value.includes('作業'))
             <h2>{{ progress(rows).done }}/{{ rows.length }}</h2>
           </div>
         </section>
-        <div class="cards" :class="{ teacher: teachers.length }">
+        <div class="cards" :class="{ teacher: teachingMode }">
           <div v-if="teachers.length" class="stack">
             <ProgressCard
               v-for="c in classes"
@@ -700,12 +750,12 @@ const assigning = computed(() => modal.value.includes('作業'))
             />
           </div>
           <ProgressCard
-            :teacher="!!teachers.length"
+            v-if="!teachingMode"
             detail="只有你能查看"
             :progress="progress(privateRows)"
             @click="enter()"
           />
-          <template v-if="!teachers.length"
+          <template v-if="!teachingMode"
             ><ProgressCard
               v-for="c in classes"
               :title="c.title"
@@ -715,14 +765,9 @@ const assigning = computed(() => modal.value.includes('作業'))
               @click="enter(c)"
           /></template>
         </div>
-        <details v-if="linkable || (!teachers.length && classes.length)">
+        <details v-if="linkable">
           <summary>帳號與教室設定</summary>
-          <button v-if="linkable" @click="$emit('bind')">綁定 Google</button><slot /><button
-            v-if="!teachers.length"
-            @click="open('建立班級')"
-          >
-            建立班級
-          </button>
+          <button v-if="linkable" @click="$emit('bind')">綁定 Google</button><slot />
         </details>
       </template>
       <template v-else-if="current?.teaching && board">
@@ -1004,17 +1049,10 @@ const assigning = computed(() => modal.value.includes('作業'))
           v-model:form="form"
           v-model:settings="settings"
           :classes="classes"
-          :teaching="!!current?.teaching"
           :assigning="assigning"
           :modal="modal"
           :errors="errors"
           :categories="[...suggestions, ...categories]"
-          @mode="
-            (kind) => {
-              modal = kind
-              errors = {}
-            }
-          "
           @remove="deletePractice"
         />
       </template>

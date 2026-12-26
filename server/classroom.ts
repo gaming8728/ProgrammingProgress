@@ -143,9 +143,8 @@ export async function classroom(
         field(p.invite, 24).trim().toUpperCase(),
       )
       check(c, '邀請無效或已停用', 404)
-      const known =
-        c.teacher === user ||
-        !!(await one('SELECT 1 FROM cm_members WHERE cid=? AND uid=? AND active=1', c.id, user))
+      check(c.teacher !== user, '無法加入自己授課的班級', 400)
+      const known = !!(await one('SELECT 1 FROM cm_members WHERE cid=? AND uid=? AND active=1', c.id, user))
       if (action === 'preview') return { id: c.id, title: c.title, teacherName: c.teacherName, known }
       if (known) return c.id
       const number = field(p.number, 40).trim().toUpperCase()
@@ -220,6 +219,7 @@ export async function classroom(
       const c = cid ? await access(cid) : null
       const task = p.task === true
       if (task) check(c?.teacher === user)
+      else check(c?.teacher !== user)
       async function record(id: string, created: boolean) {
         if (task) return
         const old = await one('SELECT * FROM cm_progress WHERE topic=?', id)

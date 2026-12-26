@@ -107,7 +107,7 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   )
   let cookie = '',
     account = ''
-  async function post(action: string, args: any[] = [], header = '1') {
+  async function post(action: string, args: any[] = [], header = '1', mode = 'student') {
     let data: any
     const res = {
       statusCode: 0,
@@ -122,7 +122,7 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
       {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-codementor': header, 'x-account': account, cookie },
-        body: { action, args },
+        body: { action, args, mode },
       } as any,
       res as any,
     )
@@ -150,6 +150,13 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   const created = await post('register', args)
   assert.equal(created.status, 200)
   account = created.data.id
+  const classArgs = [{ title: 'A' }]
+  assert.equal((await post('create', classArgs)).status, 403)
+  const room = await post('create', classArgs, '1', 'teacher')
+  assert.equal(room.status, 200)
+  assert.equal((await post('join', [], '1', 'teacher')).status, 403)
+  assert.equal((await post('topic', classArgs, '1', 'teacher')).status, 403)
+  assert.equal((await post('topic', classArgs)).status, 200)
   assert.equal(created.data.canLink, true)
   assert.equal((await post('register', args)).status, 409)
   assert.equal((await post('link', ['test'])).status, 409)

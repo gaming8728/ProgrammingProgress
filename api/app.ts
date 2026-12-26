@@ -41,7 +41,7 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
           req.headers['x-codementor'] === '1' &&
           req.headers['content-type']?.startsWith('application/json'),
       )
-      const { action, args } = req.body || {}
+      const { action, args, mode } = req.body || {}
       check(typeof action === 'string' && Array.isArray(args), '無效請求', 400)
       const cookie = req.headers.cookie?.match(/(?:^|;\s*)cm_session=([a-f0-9]{64})/)?.[1] || ''
       const hash = digest(cookie)
@@ -207,6 +207,11 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
         check(Number(usage.rows[0].total) <= 30, '已達每小時分析上限', 429)
         return send(200, await analyze(code, title))
       }
+      const topicChange = action === 'topic' || action === 'editTopic'
+      if (action === 'create' || (topicChange && args[0]?.task === true))
+        check(mode === 'teacher', '請切換至老師模式', 403)
+      else if (topicChange || ['preview', 'join', 'complete', 'deletePractice', 'save'].includes(action))
+        check(mode === 'student', '請切換至學生模式', 403)
       return send(200, await classroom(db, uid, action, args[0] || {}))
     } catch (e) {
       if (e instanceof Problem) return send(e.status, { error: e.message })

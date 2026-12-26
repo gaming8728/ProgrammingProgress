@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+export const mode = ref<'student' | 'teacher' | ''>('')
 export const account = ref('')
 export const expired = ref(false)
 export const warning = ref('')
@@ -8,7 +9,7 @@ export async function api<T = any>(action: string, ...args: unknown[]): Promise<
     res = await fetch('/api/app', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CodeMentor': '1', 'X-Account': account.value },
-      body: JSON.stringify({ action, args }),
+      body: JSON.stringify({ action, args, mode: mode.value }),
       signal: AbortSignal.timeout(35000),
     })
   } catch {
