@@ -84,7 +84,7 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
         } else {
           const [raw, password, confirmation] = args
           const address = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
-          const demo = action === 'password' && ['teacher@code.metor', 'student@code.mentor'].includes(address)
+          const demo = action === 'password' && ['teacher@code.mentor', 'student@code.mentor'].includes(address)
           const legacy = action === 'password' && /^[a-z0-9_]{3,32}$/.test(address)
           const login = legacy ? address : address.replace(/\.(?=[^@]*@)/g, '')
           check(
