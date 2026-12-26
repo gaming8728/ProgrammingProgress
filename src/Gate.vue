@@ -20,6 +20,39 @@ let googleId = ''
 const popup = new URLSearchParams(window.location.search).get('signin') === 'popup'
 const status = ref('')
 const ready = ref(false)
+const canLink = ref(false),
+  linking = ref(false),
+  linkBox = ref<HTMLElement>()
+const login = ref(''),
+  password = ref(''),
+  register = ref(false),
+  sending = ref(false)
+async function accept(u: any) {
+  if (account.value && account.value !== u.id) {
+    await api('logout')
+    throw Error('請選擇原帳號以復原未儲存的內容。')
+  }
+  warning.value = password.value = ''
+  account.value = u.id
+  name.value = u.name
+  canLink.value = u.canLink
+  expired.value = linking.value = false
+}
+async function signIn() {
+  sending.value = true
+  try {
+    await accept(await api(register.value ? 'register' : 'password', login.value, password.value))
+  } catch (e) {
+    message(e)
+  } finally {
+    sending.value = false
+  }
+}
+async function bind() {
+  linking.value = !linking.value
+  await nextTick()
+  if (linking.value && ready.value) renderButton(linkBox.value)
+}
 function switchLogin() {
   if (account.value) return
   const url = new URL(window.location.href)
@@ -36,16 +69,11 @@ function showButton() {
     callback: async ({ credential }: { credential: string }) => {
       status.value = '正在驗證 Google 帳號…'
       try {
-        const u = await api('login', credential)
-        if (account.value && account.value !== u.id) {
-          await api('logout')
-          warning.value = '請選擇原帳號以復原未儲存的內容。'
-          return
-        }
-        warning.value = ''
-        account.value = u.id
-        name.value = u.name
-        expired.value = false
+        if (linking.value && !expired.value && account.value) {
+          await api('link', credential)
+          canLink.value = linking.value = false
+          warning.value = 'Google 帳號已綁定'
+        } else await accept(await api('login', credential))
       } catch (e) {
         message(e)
       } finally {
@@ -55,11 +83,11 @@ function showButton() {
   })
   renderButton()
 }
-function renderButton() {
-  if (!loginBox.value) return
-  loginBox.value.replaceChildren()
+function renderButton(box = loginBox.value) {
+  if (!box) return
+  box.replaceChildren()
   status.value = ''
-  ;(window as any).google.accounts.id.renderButton(loginBox.value, {
+  ;(window as any).google.accounts.id.renderButton(box, {
     click_listener: () => {
       warning.value = ''
       status.value = '等待 Google 確認… 若未出現帳號選單，請允許彈出式視窗後再試。'
@@ -79,9 +107,10 @@ async function start() {
     if (user) {
       account.value = user.id
       name.value = user.name
+      canLink.value = user.canLink
     }
     googleId = clientId
-    if (!clientId) throw Error('尚未設定 Google 登入，請聯絡管理員。')
+    if (!clientId) return
     await nextTick()
     const s = document.createElement('script')
     s.src = 'https://accounts.google.com/gsi/client'
@@ -121,9 +150,15 @@ onMounted(start)
       ><span v-if="!expired" class="muted">{{ name }}</span
       ><button class="icon" title="切換明暗" aria-label="切換明暗" @click="toggleTheme">
         <Sun v-if="dark" /><Moon v-else /></button
+      ><button v-if="account && !expired && canLink && ready" @click="bind">綁定 Google</button
       ><button v-if="account" class="plain" @click="logout"><LogOut />登出</button>
     </div>
   </header>
+  <section v-show="linking && !expired" class="wrap panel">
+    請選擇要綁定的 Google 帳號
+    <div ref="linkBox"></div>
+    {{ status }}
+  </section>
   <div v-if="warning" class="alert" role="alert" @click="warning = ''">{{ warning }}　×</div>
   <main v-show="!account || expired" class="landing wrap">
     <section>
@@ -137,12 +172,38 @@ onMounted(start)
         }}
       </p>
       <div v-if="loading" class="skeleton" aria-label="正在確認登入狀態"></div>
-      <button v-else-if="!googleId" @click="start">重新連線</button>
+      <button v-else-if="!googleId && warning" @click="start">重新連線</button>
+      <form v-if="!loading" @submit.prevent="signIn" style="max-width: 340px">
+        <label
+          >帳號<input
+            v-model.trim="login"
+            required
+            autocomplete="username"
+            pattern="[a-zA-Z0-9_]{3,32}"
+            placeholder="3–32 位英數或底線"
+        /></label>
+        <label
+          >密碼<input
+            v-model="password"
+            type="password"
+            required
+            minlength="10"
+            maxlength="128"
+            :autocomplete="register ? 'new-password' : 'current-password'"
+            placeholder="10–128 字元"
+        /></label>
+        <div class="row">
+          <button class="primary" :disabled="sending">{{ register ? '建立帳號' : '登入' }}</button>
+          <button v-if="!account" type="button" :disabled="sending" @click="register = !register">
+            {{ register ? '已有帳號' : '註冊帳號' }}
+          </button>
+        </div>
+      </form>
       <div ref="loginBox" class="google"></div>
       <div role="status" aria-live="polite">{{ status }}</div>
       <div v-if="!loading && googleId" class="row">
         <button v-if="!ready" class="plain" @click="start">重新載入 Google 登入</button>
-        <button v-else class="plain" @click="renderButton">重試登入</button>
+        <button v-else class="plain" @click="renderButton()">重試登入</button>
         <button v-if="!account" class="plain" @click="switchLogin">
           {{ popup ? '改用瀏覽器登入' : '改用彈出式視窗' }}
         </button>

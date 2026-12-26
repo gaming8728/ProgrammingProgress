@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
 import { createClient, type Client } from '@libsql/client/web'
 import { classroom, check, Problem } from '../server/classroom.js'
@@ -19,6 +19,13 @@ async function identity(credential: string, audience: string) {
   const info = ticket?.getPayload()
   check(info?.sub, 'Google 登入驗證失敗', 401)
   return { id: info.sub, name: info.name || '使用者' }
+}
+function derive(password: string, salt: string) {
+  return new Promise<Buffer>((resolve, reject) =>
+    scrypt(password, salt, 64, { N: 32768, r: 8, p: 3, maxmem: 67108864 }, (error, key) =>
+      error ? reject(error) : resolve(key),
+    ),
+  )
 }
 export function makeHandler(open: () => Client, verify: typeof identity) {
   return async (req: IncomingMessage & { body?: any }, res: ServerResponse) => {
@@ -54,16 +61,81 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
         setCookie('', 0)
         return send(200, null)
       }
-      if (action === 'login') {
+      async function googleProfile() {
         check(clientId, '尚未設定 Google 登入', 503)
         check(typeof args[0] === 'string' && args[0].length < 10000, '憑證無效', 400)
-        const profile = await verify(args[0], clientId)
+        return verify(args[0], clientId)
+      }
+      if (['login', 'register', 'password'].includes(action)) {
+        let profile
+        if (action === 'login') {
+          const g = await googleProfile()
+          const [linked] = await db.batch(
+            [
+              { sql: 'SELECT uid FROM cm_credentials WHERE google=?', args: [g.id] },
+              {
+                sql: 'INSERT OR IGNORE INTO cm_users SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM cm_credentials WHERE google=?)',
+                args: [g.id, g.name, g.id],
+              },
+            ],
+            'write',
+          )
+          profile = { id: String(linked.rows[0]?.uid ?? g.id), name: g.name }
+        } else {
+          const [raw, password] = args
+          check(
+            typeof raw === 'string' && /^[a-zA-Z0-9_]{3,32}$/.test(raw),
+            '帳號須為 3–32 位英數或底線',
+            400,
+          )
+          check(
+            typeof password === 'string' && password.length >= 10 && password.length <= 128,
+            '密碼須為 10–128 字元',
+            400,
+          )
+          const login = raw.toLowerCase()
+          const now = Date.now()
+          const ip = process.env.VERCEL
+            ? (req.headers['x-vercel-forwarded-for'] ?? req.headers['x-forwarded-for'])
+            : req.socket?.remoteAddress
+          const limits = await db.batch(
+            [
+              { sql: 'DELETE FROM cm_attempts WHERE until<=?', args: [now] },
+              ...[digest(String(ip ?? login)), login].map((key) => ({
+                sql: 'INSERT INTO cm_attempts VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET total=total+1 RETURNING total',
+                args: [key, now + 600000],
+              })),
+            ],
+            'write',
+          )
+          check(
+            Number(limits[1].rows[0].total) <= 100 && Number(limits[2].rows[0].total) <= 15,
+            '嘗試次數過多，請稍後再試',
+            429,
+          )
+          const row = (await db.execute({ sql: 'SELECT * FROM cm_credentials WHERE login=?', args: [login] }))
+            .rows[0]
+          const salt = String(row?.salt ?? randomBytes(16).toString('hex'))
+          const key = await derive(password, salt)
+          if (action === 'register') {
+            const id = 'local-' + randomBytes(24).toString('hex')
+            const created = await db.execute({
+              sql: 'INSERT OR IGNORE INTO cm_credentials(login,uid,salt,secret) VALUES(?,?,?,?)',
+              args: [login, id, salt, key.toString('hex')],
+            })
+            check(created.rowsAffected, '帳號已被使用', 409)
+            profile = { id, name: login }
+          } else {
+            check(row && timingSafeEqual(key, Buffer.from(String(row.secret), 'hex')), '帳號或密碼錯誤', 400)
+            profile = { id: String(row.uid), name: login }
+          }
+        }
         const token = randomBytes(32).toString('hex')
         const lifetime = 7 * 86400
         await db.batch(
           [
             {
-              sql: 'INSERT INTO cm_users VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',
+              sql: 'INSERT INTO cm_users VALUES(?,?) ON CONFLICT(id) DO NOTHING',
               args: [profile.id, profile.name],
             },
             { sql: 'DELETE FROM cm_sessions WHERE token=? OR expires<=?', args: [hash, Date.now()] },
@@ -75,7 +147,20 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
           'write',
         )
         setCookie(token, lifetime)
-        return send(200, { id: digest(profile.id), name: profile.name })
+        const u = (await db.execute({ sql: 'SELECT * FROM cm_users WHERE id=?', args: [profile.id] })).rows[0]
+        return send(200, await publicUser(u))
+      }
+      async function publicUser(u: Record<string, unknown>) {
+        const id = String(u.id)
+        const canLink =
+          id.startsWith('local-') &&
+          !!(
+            await db.execute({
+              sql: 'SELECT 1 FROM cm_credentials WHERE uid=? AND google IS NULL',
+              args: [id],
+            })
+          ).rows.length
+        return { id: digest(id), name: u.name, canLink }
       }
       const user = cookie
         ? (
@@ -85,11 +170,19 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
             })
           ).rows[0]
         : null
-      if (action === 'session')
-        return send(200, { clientId, user: user ? { id: digest(String(user.id)), name: user.name } : null })
+      if (action === 'session') return send(200, { clientId, user: user ? await publicUser(user) : null })
       check(user, '登入已逾期，請重新登入', 401)
       const uid = String(user.id)
       check(req.headers['x-account'] === digest(uid), '帳號已變更，請重新登入', 401)
+      if (action === 'link') {
+        const g = await googleProfile()
+        const linked = await db.execute({
+          sql: 'UPDATE OR IGNORE cm_credentials SET google=? WHERE uid=? AND google IS NULL AND NOT EXISTS (SELECT 1 FROM cm_users WHERE id=?)',
+          args: [g.id, uid, g.id],
+        })
+        check(linked.rowsAffected, '此帳號已綁定或 Google 已有獨立帳號，無法合併', 409)
+        return send(200, null)
+      }
       if (action === 'analyze') {
         const [code, title] = args
         check(

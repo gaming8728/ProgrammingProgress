@@ -1,6 +1,9 @@
 import type { Client } from '@libsql/client/web'
 export async function install(db: Client) {
   const definitions = [
+    'cm_credentials(login TEXT PRIMARY KEY,uid TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,secret TEXT NOT NULL,google TEXT UNIQUE)',
+    'cm_attempts(key TEXT PRIMARY KEY,until INTEGER,total INTEGER)',
+    'cm_sources(version TEXT PRIMARY KEY,filename TEXT NOT NULL)',
     'cm_progress(topic TEXT PRIMARY KEY,category TEXT,status TEXT,reason TEXT,updated INTEGER)',
     'cm_events(topic TEXT,kind TEXT,at INTEGER)',
     'cm_details(cid TEXT PRIMARY KEY,description TEXT)',
