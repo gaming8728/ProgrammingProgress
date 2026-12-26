@@ -5,6 +5,7 @@ export async function install(db: Client) {
     'cm_archived(cid TEXT PRIMARY KEY)',
     'cm_credentials(login TEXT PRIMARY KEY,uid TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,secret TEXT NOT NULL,google TEXT UNIQUE)',
     'cm_attempts(key TEXT PRIMARY KEY,until INTEGER,total INTEGER)',
+    'cm_results(version TEXT PRIMARY KEY,image TEXT NOT NULL)',
     'cm_sources(version TEXT PRIMARY KEY,filename TEXT NOT NULL)',
     'cm_progress(topic TEXT PRIMARY KEY,category TEXT,status TEXT,reason TEXT,updated INTEGER)',
     'cm_events(topic TEXT,kind TEXT,at INTEGER)',

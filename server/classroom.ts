@@ -363,13 +363,21 @@ export async function classroom(
         topic,
         uid,
       )
+    // Keep existing submissions readable during the screenshot schema rollout.
+    const hasResults = () => one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cm_results'")
+    const resultColumn = async () =>
+      (await hasResults())
+        ? '(SELECT image FROM cm_results WHERE version=v.id) AS screenshot'
+        : 'NULL AS screenshot'
     if (action === 'history') {
       const list = await history()
       if (!p.latest) return list
       const id = list[0]?.id
       const latest = id
         ? await one(
-            'SELECT v.*,f.filename FROM cm_versions v LEFT JOIN cm_sources f ON f.version=v.id WHERE v.id=?',
+            'SELECT v.*,f.filename,' +
+              (await resultColumn()) +
+              ' FROM cm_versions v LEFT JOIN cm_sources f ON f.version=v.id WHERE v.id=?',
             id,
           )
         : null
@@ -420,12 +428,35 @@ export async function classroom(
         )
         await all('INSERT INTO cm_sources VALUES(?,?)', request, file)
       }
+      if (p.screenshot) {
+        check(!t.owner)
+        check(await hasResults(), '評分截圖功能尚未啟用，請移除截圖後重試或聯絡老師', 503)
+        const image = field(p.screenshot, 1000000)
+        const prefix = 'data:image/jpeg;base64,'
+        const data = image.slice(prefix.length)
+        check(
+          image.startsWith(prefix) && /^[A-Za-z0-9+/]+={0,2}$/.test(data) && data.length % 4 === 0,
+          '截圖格式錯誤',
+          400,
+        )
+        const bytes = Buffer.from(data, 'base64')
+        check(
+          bytes.length > 32 &&
+            bytes.readUIntBE(0, 3) === 0xffd8ff &&
+            bytes.readUInt16BE(bytes.length - 2) === 0xffd9,
+          '截圖格式錯誤',
+          400,
+        )
+        await all('INSERT INTO cm_results VALUES(?,?)', request, image)
+      }
       if (p.submit) await all('INSERT INTO cm_submissions VALUES(?,?,?,?)', request, topic, user, now)
       return p.withHistory ? { id: request, list: await history() } : request
     }
     const version = field(p.version, 64)
     const v = await one(
-      'SELECT v.*,s.sent,(SELECT filename FROM cm_sources WHERE version=v.id) AS filename' +
+      'SELECT v.*,s.sent,' +
+        (await resultColumn()) +
+        ',(SELECT filename FROM cm_sources WHERE version=v.id) AS filename' +
         versions +
         ' AND v.id=?',
       topic,

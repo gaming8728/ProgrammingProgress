@@ -68,12 +68,29 @@ test('teacher in another class cannot read private or unrelated work', async () 
   await assert.rejects(call('amy', 'topic', { title: 'x', url: 'javascript:x' }))
   db.close()
 })
+test('existing submissions remain readable before the screenshot migration', async () => {
+  const { db, call, topic, save } = await fixture()
+  await db.execute('ALTER TABLE cm_results RENAME TO pending_results')
+  const version = await call('amy', 'save', save)
+  const params = { topic, version, uid: 'amy' }
+  assert.equal((await call('teacher', 'version', params)).code, save.code)
+  assert.equal((await call('amy', 'history', { topic, latest: true })).latest.code, save.code)
+  await assert.rejects(
+    call('amy', 'save', { ...save, request: randomUUID(), screenshot: 'test' }),
+    (err: Problem) => err.status === 503,
+  )
+  assert.equal((await call('amy', 'history', { topic })).length, 1)
+  db.close()
+})
 test('draft secrecy, immutable submissions, retry, timing and feedback', async () => {
   const { db, call, cid, join, topic, save } = await fixture()
   await join('ben', 2)
   for (const filename of [undefined, 'bad.exe', '../a.py']) {
     await assert.rejects(call('amy', 'save', { ...save, filename, request: randomUUID() }))
   }
+  await assert.rejects(
+    call('amy', 'save', { ...save, request: randomUUID(), screenshot: 'data:text/html;base64,SGk=' }),
+  )
   const draft = await call('amy', 'save', { ...save, request: randomUUID(), submit: false })
   await denied(call('teacher', 'version', { uid: 'amy', version: draft, topic }))
   const first = await call('amy', 'save', save)
