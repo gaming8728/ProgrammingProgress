@@ -188,7 +188,7 @@ onMounted(start)
       <button v-else-if="!googleId && warning" @click="start">重新連線</button>
       <form v-if="!loading" @submit.prevent="signIn" style="max-width: 340px">
         <label
-          >Gmail 地址<input
+          >{{ register ? 'Gmail 地址' : '登入帳號' }}<input
             v-model.trim="login"
             required
             autocomplete="username"
@@ -205,10 +205,10 @@ onMounted(start)
             v-model="password"
             :type="visible ? 'text' : 'password'"
             required
-            minlength="10"
+            :minlength="register ? 10 : 7"
             maxlength="128"
             :autocomplete="register ? 'new-password' : 'current-password'"
-            placeholder="10–128 字元"
+            :placeholder="register ? '10–128 字元' : '請輸入密碼'"
         /></label>
         <label v-if="register"
           >確認密碼<input

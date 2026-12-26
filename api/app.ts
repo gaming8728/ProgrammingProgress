@@ -84,10 +84,11 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
         } else {
           const [raw, password, confirmation] = args
           const address = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+          const demo = action === 'password' && ['teacher@code.metor', 'student@code.mentor'].includes(address)
           const legacy = action === 'password' && /^[a-z0-9_]{3,32}$/.test(address)
           const login = legacy ? address : address.replace(/\.(?=[^@]*@)/g, '')
           check(
-            legacy ||
+            demo || legacy ||
               (/^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/.test(address) &&
                 /^[a-z0-9]{6,30}@gmail\.com$/.test(login)),
             '請輸入有效的 Gmail 地址',
@@ -95,7 +96,7 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
           )
           if (action === 'register') check(password === confirmation, '兩次輸入的密碼不一致', 400)
           check(
-            typeof password === 'string' && password.length >= 10 && password.length <= 128,
+            typeof password === 'string' && password.length >= (demo ? 7 : 10) && password.length <= 128,
             '密碼須為 10–128 字元',
             400,
           )

@@ -138,6 +138,11 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   assert.equal((await post('home', [], '')).status, 403)
   assert.equal((await post('logout')).status, 200)
   assert.equal((await post('home')).status, 401)
+  for (const address of ['teacher@code.metor', 'student@code.mentor']) {
+    assert.equal((await post('register', [address, 'longpassword', 'longpassword'])).status, 400)
+    assert.equal((await post('password', [address, 'invalid'])).data.error, '帳號或密碼錯誤')
+  }
+  assert.equal((await post('register', ['tester@gmail.com', 'invalid', 'invalid'])).status, 400)
   const args = ['Co.der01@gmail.com', 'example-12345', 'example-12345']
   assert.equal((await post('register', args.slice(0, 2))).status, 400)
   assert.equal((await post('register', [args[0], args[1], 'wrong'])).status, 400)
