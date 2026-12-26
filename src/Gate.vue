@@ -25,6 +25,8 @@ const canLink = ref(false),
   linkBox = ref<HTMLElement>()
 const login = ref(''),
   password = ref(''),
+  confirmation = ref(''),
+  visible = ref(false),
   register = ref(false),
   sending = ref(false)
 async function accept(u: any) {
@@ -32,16 +34,27 @@ async function accept(u: any) {
     await api('logout')
     throw Error('請選擇原帳號以復原未儲存的內容。')
   }
-  warning.value = password.value = ''
+  warning.value = password.value = confirmation.value = ''
+  visible.value = register.value = false
   account.value = u.id
   name.value = u.name
   canLink.value = u.canLink
   expired.value = linking.value = false
 }
+function switchForm() {
+  register.value = !register.value
+  confirmation.value = password.value = warning.value = ''
+  visible.value = false
+}
 async function signIn() {
+  if (register.value && confirmation.value !== password.value) return
   sending.value = true
   try {
-    await accept(await api(register.value ? 'register' : 'password', login.value, password.value))
+    await accept(
+      register.value
+        ? await api('register', login.value, password.value, confirmation.value)
+        : await api('password', login.value, password.value),
+    )
   } catch (e) {
     message(e)
   } finally {
@@ -175,26 +188,53 @@ onMounted(start)
       <button v-else-if="!googleId && warning" @click="start">重新連線</button>
       <form v-if="!loading" @submit.prevent="signIn" style="max-width: 340px">
         <label
-          >帳號<input
+          >Gmail 地址<input
             v-model.trim="login"
             required
             autocomplete="username"
-            pattern="[a-zA-Z0-9_]{3,32}"
-            placeholder="3–32 位英數或底線"
+            inputmode="email"
+            autocapitalize="none"
+            :spellcheck="false"
+            :type="register ? 'email' : 'text'"
+            :pattern="register ? '[a-zA-Z0-9.]+@[gG][mM][aA][iI][lL][.][cC][oO][mM]' : undefined"
+            title="請使用 @gmail.com 地址"
+            placeholder="name@gmail.com"
         /></label>
         <label
           >密碼<input
             v-model="password"
-            type="password"
+            :type="visible ? 'text' : 'password'"
             required
             minlength="10"
             maxlength="128"
             :autocomplete="register ? 'new-password' : 'current-password'"
             placeholder="10–128 字元"
         /></label>
+        <label v-if="register"
+          >確認密碼<input
+            v-model="confirmation"
+            :type="visible ? 'text' : 'password'"
+            required
+            autocomplete="new-password"
+            maxlength="128"
+            placeholder="再次輸入密碼"
+        /></label>
+        <div v-if="register && confirmation && confirmation !== password" role="alert">
+          兩次輸入的密碼不一致
+        </div>
+        <button type="button" :aria-pressed="visible" @click="visible = !visible">
+          {{ visible ? '隱藏密碼' : '顯示密碼' }}
+        </button>
         <div class="row">
-          <button class="primary" :disabled="sending">{{ register ? '建立帳號' : '登入' }}</button>
-          <button v-if="!account" type="button" :disabled="sending" @click="register = !register">
+          <button class="primary" :disabled="sending || (register && password !== confirmation)">
+            {{ register ? '建立帳號' : '登入' }}
+          </button>
+          <button
+            v-if="!account"
+            type="button"
+            :disabled="sending"
+            @click="switchForm"
+          >
             {{ register ? '已有帳號' : '註冊帳號' }}
           </button>
         </div>

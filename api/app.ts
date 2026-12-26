@@ -82,18 +82,23 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
           )
           profile = { id: String(linked.rows[0]?.uid ?? g.id), name: g.name }
         } else {
-          const [raw, password] = args
+          const [raw, password, confirmation] = args
+          const address = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+          const legacy = action === 'password' && /^[a-z0-9_]{3,32}$/.test(address)
+          const login = legacy ? address : address.replace(/\.(?=[^@]*@)/g, '')
           check(
-            typeof raw === 'string' && /^[a-zA-Z0-9_]{3,32}$/.test(raw),
-            '帳號須為 3–32 位英數或底線',
+            legacy ||
+              (/^[a-z0-9]+(?:\.[a-z0-9]+)*@gmail\.com$/.test(address) &&
+                /^[a-z0-9]{6,30}@gmail\.com$/.test(login)),
+            '請輸入有效的 Gmail 地址',
             400,
           )
+          if (action === 'register') check(password === confirmation, '兩次輸入的密碼不一致', 400)
           check(
             typeof password === 'string' && password.length >= 10 && password.length <= 128,
             '密碼須為 10–128 字元',
             400,
           )
-          const login = raw.toLowerCase()
           const now = Date.now()
           const ip = process.env.VERCEL
             ? (req.headers['x-vercel-forwarded-for'] ?? req.headers['x-forwarded-for'])
@@ -124,7 +129,7 @@ export function makeHandler(open: () => Client, verify: typeof identity) {
               args: [login, id, salt, key.toString('hex')],
             })
             check(created.rowsAffected, '帳號已被使用', 409)
-            profile = { id, name: login }
+            profile = { id, name: login.split('@')[0] }
           } else {
             check(row && timingSafeEqual(key, Buffer.from(String(row.secret), 'hex')), '帳號或密碼錯誤', 400)
             profile = { id: String(row.uid), name: login }

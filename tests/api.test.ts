@@ -138,7 +138,10 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   assert.equal((await post('home', [], '')).status, 403)
   assert.equal((await post('logout')).status, 200)
   assert.equal((await post('home')).status, 401)
-  const args = ['Coder_01', 'example-12345']
+  const args = ['Co.der01@gmail.com', 'example-12345', 'example-12345']
+  assert.equal((await post('register', args.slice(0, 2))).status, 400)
+  assert.equal((await post('register', [args[0], args[1], 'wrong'])).status, 400)
+  assert.equal((await post('register', ['coder01@example.com', args[1], args[1]])).status, 400)
   const created = await post('register', args)
   assert.equal(created.status, 200)
   account = created.data.id
@@ -148,7 +151,7 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   assert.equal((await post('link', ['new'])).status, 200)
   await post('logout')
   assert.equal((await post('password', [args[0], 'incorrect!'])).status, 400)
-  assert.equal((await post('password', args)).data.id, account)
+  assert.equal((await post('password', ['coder01@gmail.com', args[1]])).data.id, account)
   await post('logout')
   const linked = await post('login', ['new'])
   assert.equal(linked.data.id, account)
