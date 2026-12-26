@@ -12,8 +12,11 @@
     "db:setup": "node --env-file=.env --import tsx server/setup.ts"
   },
   "dependencies": {
+    "@antonz/python-wasi": "^3.12.0",
     "@libsql/client": "^0.18.0",
+    "@live-codes/clang-wasm": "^0.3.0",
     "@lucide/vue": "^1.75.0",
+    "@runno/wasi": "^0.10.3",
     "google-auth-library": "^11.4.1",
     "prismjs": "^1.30.0",
     "vue": "^3.5.44"
@@ -24,6 +27,7 @@
     "@vitejs/plugin-vue": "^6.0.10",
     "@vue/tsconfig": "^0.9.1",
     "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vite": "^8.3.6",

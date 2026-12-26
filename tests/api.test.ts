@@ -26,6 +26,7 @@ async function fixture() {
     analysis: '',
     label: 'v1',
     request: randomUUID(),
+    filename: 'main.py',
     submit: true,
   }
   return { db, call, cid, invite, join, topic, save }
@@ -70,6 +71,9 @@ test('teacher in another class cannot read private or unrelated work', async () 
 test('draft secrecy, immutable submissions, retry, timing and feedback', async () => {
   const { db, call, cid, join, topic, save } = await fixture()
   await join('ben', 2)
+  for (const filename of [undefined, 'bad.exe', '../a.py']) {
+    await assert.rejects(call('amy', 'save', { ...save, filename, request: randomUUID() }))
+  }
   const draft = await call('amy', 'save', { ...save, request: randomUUID(), submit: false })
   await denied(call('teacher', 'version', { uid: 'amy', version: draft, topic }))
   const first = await call('amy', 'save', save)
@@ -96,6 +100,7 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
     () => db,
     async (token, audience) => {
       assert.equal(audience, process.env.GOOGLE_CLIENT_ID)
+      if (token === 'new') return { id: 'fresh', name: 'Fresh' }
       if (token !== 'test') throw new Problem(401, 'bad')
       return { id: 'amy', name: 'amy' }
     },
@@ -107,7 +112,7 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
     const res = {
       statusCode: 0,
       setHeader(k: string, v: string) {
-        if (k === 'Set-Cookie' && action === 'login') cookie = v.split(';')[0]
+        if (k === 'Set-Cookie' && ['login', 'password', 'register'].includes(action)) cookie = v.split(';')[0]
       },
       end(value: string) {
         data = JSON.parse(value)
@@ -133,6 +138,22 @@ test('authenticated sessions, cookie invalidation and blocked legacy requests', 
   assert.equal((await post('home', [], '')).status, 403)
   assert.equal((await post('logout')).status, 200)
   assert.equal((await post('home')).status, 401)
+  const args = ['Coder_01', 'example-12345']
+  const created = await post('register', args)
+  assert.equal(created.status, 200)
+  account = created.data.id
+  assert.equal(created.data.canLink, true)
+  assert.equal((await post('register', args)).status, 409)
+  assert.equal((await post('link', ['test'])).status, 409)
+  assert.equal((await post('link', ['new'])).status, 200)
+  await post('logout')
+  assert.equal((await post('password', [args[0], 'incorrect!'])).status, 400)
+  assert.equal((await post('password', args)).data.id, account)
+  await post('logout')
+  const linked = await post('login', ['new'])
+  assert.equal(linked.data.id, account)
+  assert.equal(linked.data.canLink, false)
+  assert.equal((await post('home')).status, 200)
   db.close()
 })
 test('Gemini response is validated', async (t) => {

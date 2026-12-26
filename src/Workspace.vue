@@ -40,6 +40,56 @@ const first = ref(props.topic.firstSent),
   hint = ref(''),
   language = ref('typescript'),
   preview = ref(!!props.student)
+const filename = ref(''),
+  input = ref(''),
+  output = ref(''),
+  running = ref(false)
+function detect(file: string) {
+  return /\.py$/i.test(file) ? 'python' : file.endsWith('.c') ? 'c' : 'cpp'
+}
+async function upload(event: Event) {
+  const element = event.target as HTMLInputElement
+  const file = element.files?.[0]
+  element.value = ''
+  if (!file) return
+  await act(async () => {
+    if (!/^.+\.(py|c|cpp|cc|cxx)$/i.test(file.name) || file.name.length > 180 || file.size > 800000)
+      throw Error('請選擇 800 KB 內的 Python、C 或 C++ 原始檔')
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+    if (!source.trim() || source.includes('\0') || source.length > 200000)
+      throw Error('請選擇非空白、20 萬字元內的 UTF-8 程式檔')
+    if (code.value && code.value !== source && !confirm('以檔案內容取代目前程式碼？')) return
+    code.value = source
+    filename.value = file.name
+    language.value = detect(file.name)
+    dirty.value = true
+    request = crypto.randomUUID()
+    hint.value = ''
+  })
+}
+let worker: Worker | undefined, timer: number
+function stop(result = '') {
+  worker?.terminate()
+  worker = undefined
+  clearTimeout(timer)
+  running.value = false
+  output.value = result
+}
+onUnmounted(() => stop())
+watch([code, input, language], () => stop(), { flush: 'sync' })
+function run() {
+  try {
+    worker = new Worker(new URL('./runner.ts', import.meta.url), { type: 'module' })
+    running.value = true
+    output.value = '本機執行中，首次需下載約 26–29 MB…'
+    worker.onmessage = (e) => stop(e.data)
+    worker.onerror = (e) => stop(e.message || '無法載入執行環境')
+    timer = window.setTimeout(() => stop('執行逾時'), 60000)
+    worker.postMessage({ language: language.value, code: code.value, input: input.value })
+  } catch (e) {
+    stop(String(e))
+  }
+}
 const highlight = computed(() =>
   Prism.highlight(code.value, Prism.languages[language.value]!, language.value),
 )
@@ -60,7 +110,10 @@ watch(
 watch(
   code,
   () => {
-    if (!loading) analysis.value = ''
+    if (!loading) {
+      analysis.value = ''
+      filename.value = ''
+    }
   },
   { flush: 'sync' },
 )
@@ -92,6 +145,8 @@ function applyVersion(id: string, v: any) {
   version.value = id
   label.value = v.label
   code.value = v.code
+  filename.value = v.filename || ''
+  if (filename.value) language.value = detect(filename.value)
   notes.value = v.notes
   analysis.value = v.analysis
   comments.value = v.comments
@@ -130,6 +185,7 @@ function save(submit: boolean) {
       submit,
       label: label.value,
       code: code.value,
+      filename: filename.value,
       notes: notes.value,
       analysis: analysis.value,
     })
@@ -187,7 +243,7 @@ function analyze() {
     <section class="panel">
       <div class="row">
         <h2>程式碼</h2>
-        <span class="spacer" /><select v-model="language" aria-label="語法高亮">
+        <span class="spacer" /><select :disabled="!!filename" v-model="language" aria-label="語法高亮">
           <option v-for="l in ['typescript', 'javascript', 'python', 'cpp', 'c']" :key="l">{{ l }}</option>
         </select>
         <button v-if="!student" @click="preview = !preview">{{ preview ? '編輯' : '預覽' }}</button>
@@ -203,6 +259,30 @@ function analyze() {
         >
           <Copy />
         </button>
+      </div>
+      <label v-if="!student"
+        >上傳程式檔案（Python、C、C++）<input
+          type="file"
+          accept=".py,.c,.cpp,.cc,.cxx"
+          :disabled="busy"
+          @change="upload"
+      /></label>
+      <p v-if="filename">{{ filename }}</p>
+      <small v-else-if="!topic.owner && !student">正式繳交前請上傳檔案，修改程式碼後須重新上傳。</small>
+      <div v-if="!student && filename">
+        <label
+          >標準輸入<textarea
+            v-model="input"
+            rows="3"
+            maxlength="32000"
+            placeholder="輸入測資，每行一筆"
+          ></textarea>
+        </label>
+        <button v-if="running" @click="stop('已停止')">停止執行</button>
+        <button v-else @click="run">本機測試</button>
+        <pre v-if="output" role="status" style="white-space: pre-wrap; overflow: auto; max-height: 18rem">{{
+          output
+        }}</pre>
       </div>
       <label v-if="!student">版本名稱<input v-model="label" :disabled="busy" maxlength="80" /></label>
       <pre v-if="preview" class="editor"><code v-html="highlight"/></pre>
@@ -241,7 +321,7 @@ function analyze() {
         </button>
         <button
           v-if="!topic.owner"
-          :disabled="busy || !code.trim() || !label.trim()"
+          :disabled="busy || !filename || !code.trim() || !label.trim()"
           class="primary"
           @click="save(true)"
         >

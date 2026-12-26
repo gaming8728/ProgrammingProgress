@@ -7,6 +7,7 @@ const dom = new JSDOM('<div id="app"></div>', { url: 'https://example.test/', pr
 for (const k of [
   'window',
   'document',
+  'Document',
   'location',
   'history',
   'localStorage',
@@ -104,14 +105,16 @@ capture()
 await click('.item')
 capture()
 const input = find('textarea.editor')
-input.value = 'return 1'
-input.dispatchEvent(new Event('input'))
+const upload = find('input[type=file]')
+assert.equal(find('.split .primary').disabled, true)
+Object.defineProperty(upload, 'files', { value: [new File(['return 1'], 'main.py')] })
+upload.dispatchEvent(new Event('change'))
 await pause(10)
 expired = true
 await click('.split .primary')
 assert.equal(find('#classroom').style.display, 'none')
-assert.equal(document.querySelectorAll('.landing button').length, 1)
-await click('.landing button')
+assert.equal(document.querySelectorAll('.landing button.plain').length, 1)
+await click('.landing button.plain')
 assert.equal(input.value, 'return 1')
 capture()
 expired = false

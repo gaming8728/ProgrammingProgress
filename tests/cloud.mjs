@@ -21,6 +21,7 @@ try {
     label: 'QA',
     notes: '',
     analysis: '',
+    filename: 'main.py',
     submit: true,
     request: version,
   }
@@ -38,6 +39,7 @@ try {
     [
       write('DELETE FROM cm_comments WHERE version=?', version),
       write('DELETE FROM cm_submissions WHERE version=?', version),
+      write('DELETE FROM cm_sources WHERE version=?', version),
       write('DELETE FROM cm_versions WHERE id=?', version),
       write('DELETE FROM cm_topics WHERE cid IN (SELECT id FROM cm_classes WHERE teacher=?)', teacher),
       write('DELETE FROM cm_members WHERE uid=?', student),

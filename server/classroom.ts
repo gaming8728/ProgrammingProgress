@@ -312,6 +312,7 @@ export async function classroom(
       await all('DELETE FROM cm_progress WHERE topic=?', topic)
       await all('DELETE FROM cm_events WHERE topic=?', topic)
       await all('DELETE FROM cm_comments WHERE version IN (SELECT id FROM cm_versions WHERE topic=?)', topic)
+      await all('DELETE FROM cm_sources WHERE version IN (SELECT id FROM cm_versions WHERE topic=?)',topic)
       await all('DELETE FROM cm_versions WHERE topic=?', topic)
       return all('DELETE FROM cm_topics WHERE id=? AND owner=?', topic, user)
     }
@@ -328,7 +329,7 @@ export async function classroom(
       const list = await history()
       if (!p.latest) return list
       const id = list[0]?.id
-      const latest = id ? await one('SELECT * FROM cm_versions WHERE id=?', id) : null
+      const latest = id ? await one('SELECT v.*,f.filename FROM cm_versions v LEFT JOIN cm_sources f ON f.version=v.id WHERE v.id=?', id) : null
       const comments = latest
         ? await all(
             'SELECT body,created,author=? AS student FROM cm_comments WHERE version=? ORDER BY created,rowid',
@@ -367,11 +368,16 @@ export async function classroom(
         )
         await all("INSERT INTO cm_events VALUES(?,'送審',?)", topic, now)
       }
+      if (p.submit || p.filename) {
+        const file = field(p.filename, 180)
+        check(/^[^/\\\x00-\x1f]+\.(py|c|cpp|cc|cxx)$/i.test(file) && !p.code.includes('\0'),'請上傳 Python、C 或 C++ 原始檔',400)
+        await all('INSERT INTO cm_sources VALUES(?,?)',request,file)
+      }
       if (p.submit) await all('INSERT INTO cm_submissions VALUES(?,?,?,?)', request, topic, user, now)
       return p.withHistory ? { id: request, list: await history() } : request
     }
     const version = field(p.version, 64)
-    const v = await one('SELECT v.*,s.sent' + versions + ' AND v.id=?', topic, uid, version)
+    const v = await one('SELECT v.*,s.sent,(SELECT filename FROM cm_sources WHERE version=v.id) AS filename' + versions + ' AND v.id=?', topic, uid, version)
     check(v)
     if (action === 'comment') {
       await all(

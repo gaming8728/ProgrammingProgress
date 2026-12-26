@@ -6,3 +6,5 @@ tests
 *.db*
 *.backup
 *.local
+
+public/runtime
