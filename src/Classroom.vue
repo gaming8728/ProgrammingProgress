@@ -12,7 +12,8 @@ import {
   Clipboard,
   GraduationCap,
 } from '@lucide/vue'
-import { api, time, state, message, warning } from './lib/client'
+import { account, api, time, state, message, warning } from './lib/client'
+import { defaults, encode, decode } from './lib/assignment'
 import Workspace from './Workspace.vue'
 type Class = {
   id: string
@@ -109,8 +110,7 @@ type Practice = Topic & {
   reason: string
 }
 const items = ref<Practice[]>([]),
-  members = ref<{ cid: string; name: string; me: number; at: number }[]>([]),
-  events = ref<{ title: string; kind: string; at: number }[]>([])
+  members = ref<{ cid: string; name: string; me: number; at: number }[]>([])
 const initialized = ref(false),
   failed = ref(false),
   notice = ref(''),
@@ -179,12 +179,115 @@ function clear() {
   stateTab.value = '全部'
   order.value = '最近更新'
 }
+const settings = ref(defaults())
+const boards = ref<Record<string, Board>>({})
+const supervised = computed(() =>
+  exercises.value.filter((t) => !t.mine && teachers.value.some((c) => c.id === t.cid)),
+)
+const queue = computed(() =>
+  items.value.filter((t) => (t.owner ? t.mine && t.status === '已退回' : !t.firstSent)),
+)
+const reviewing = computed(() =>
+  current.value?.teaching && student.value
+    ? local.value.find((t) => t.id === selected.value?.id && t.owner === student.value?.uid)
+    : undefined,
+)
+const activity = ref<number[]>([])
+const partial = ref(false)
+const collecting = ref(false)
+const previews = ref<Record<string, string>>({})
+async function showNotes(t: Practice) {
+  if (!current.value?.teaching || !t.owner) return
+  const key = t.id
+  if (key in previews.value) {
+    delete previews.value[key]
+    return
+  }
+  const cache = previews.value
+  cache[key] = '讀取中…'
+  try {
+    const data = await api('history', { topic: key, uid: t.owner, latest: true })
+    if (key in cache) cache[key] = data.latest?.notes || '尚未填寫解題思路'
+  } catch {
+    cache[key] = '讀取失敗，請收合後重試'
+  }
+}
+// History without latest returns metadata only. Limit concurrent requests and discard stale results.
+async function collectActivity() {
+  const cache = boards.value
+  const teaching = teachers.value.length > 0
+  const jobs: Array<() => Promise<void>> = []
+  const stamps: number[] = []
+  collecting.value = true
+  partial.value = false
+  activity.value = []
+  function versions(topic: string, uid = '') {
+    jobs.push(async () => {
+      const rows = await api('history', { topic, uid })
+      for (const v of rows) if (!teaching || v.sent) stamps.push(teaching ? v.sent : v.created)
+    })
+  }
+  for (const c of teachers.value)
+    jobs.push(async () => {
+      const b: Board = await api('board', { cid: c.id })
+      cache[c.id] = b
+      for (const x of b.sent) versions(x.topic, x.uid)
+    })
+  if (!teaching)
+    for (const t of items.value) {
+      if (t.versions && t.updated >= Date.now() - 7 * 86400000) versions(t.id)
+    }
+  async function worker() {
+    while (cache === boards.value && jobs.length) {
+      try {
+        await jobs.shift()!()
+      } catch {
+        if (cache === boards.value) partial.value = true
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+  if (cache === boards.value) {
+    activity.value = stamps
+    collecting.value = false
+  }
+}
+const days = computed(() => {
+  const stamps = activity.value
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = new Date()
+    date.setDate(date.getDate() - 6 + i)
+    return {
+      day: '日一二三四五六'[date.getDay()],
+      count: stamps.filter((x) => new Date(x).toDateString() === date.toDateString()).length,
+    }
+  })
+})
+const streak = computed(() => {
+  const recent = days.value.slice().reverse()
+  if (!recent[0]?.count) recent.shift()
+  return recent.findIndex((x) => !x.count) === -1 ? recent.length : recent.findIndex((x) => !x.count)
+})
+function jump(t: Practice) {
+  const c = classes.value.find((c) => c.id === t.cid)
+  if (!c) return
+  run(async () => {
+    await showClass(c, undefined, false)
+    selected.value = t
+    route()
+  })
+}
 async function sync() {
   const data = await api('dashboard')
   classes.value = data.classes
   items.value = data.items
-  members.value = data.members
-  events.value = data.events
+  members.value = (data.members ?? []).filter((m: { cid: string }) =>
+    teachers.value.some((c) => c.id === m.cid),
+  )
+  boards.value = {}
+  previews.value = {}
+  void collectActivity()
+
   current.value = classes.value.find((c) => c.id === current.value?.id)
   initialized.value = true
   failed.value = false
@@ -267,6 +370,7 @@ async function home(push = true) {
   if (push) route()
 }
 async function showClass(c?: Class, s?: Person, push = true) {
+  if (s && !c?.teaching) return
   const teaching = c?.teaching && !s
   if (c?.id !== current.value?.id) {
     task.value = ''
@@ -284,6 +388,7 @@ async function showClass(c?: Class, s?: Person, push = true) {
   if (push) route()
   if (teaching) {
     const data = await api('board', { cid: c.id })
+    boards.value[c.id] = data
     board.value = data
     filter.value = '全部'
     if (!data.tasks.some((t: Topic) => t.id === task.value)) task.value = data.tasks[0]?.id || ''
@@ -292,6 +397,7 @@ async function showClass(c?: Class, s?: Person, push = true) {
 }
 function change(t: Practice, approve: boolean, reason = '') {
   run(async () => {
+    if (t.cid && (!current.value?.teaching || current.value.id !== t.cid)) return
     const old = t.status
     if (!t.cid) t.status = approve ? '已完成' : '未完成'
     try {
@@ -308,7 +414,6 @@ function change(t: Practice, approve: boolean, reason = '') {
     }
     t.reason = reason
     t.updated = Date.now()
-    events.value = [{ title: t.title, kind: t.status, at: t.updated }, ...events.value].slice(0, 3)
     close()
     notice.value = t.title + ' · ' + t.status
   })
@@ -332,7 +437,10 @@ const initial = ref(''),
 let trigger: HTMLElement | null = null
 function dismiss() {
   if (!modal.value) return true
-  if (busy.value || (JSON.stringify(form.value) !== initial.value && !confirm('捨棄已填寫的內容？')))
+  if (
+    busy.value ||
+    (JSON.stringify([form.value, settings.value]) !== initial.value && !confirm('捨棄已填寫的內容？'))
+  )
     return false
   close()
   return true
@@ -342,10 +450,11 @@ function open(kind: string) {
   trigger = document.activeElement as HTMLElement
   errors.value = {}
   form.value = {}
+  settings.value = defaults()
   modal.value = kind
   preview.value = null
   nextTick(() => {
-    initial.value = JSON.stringify(form.value)
+    initial.value = JSON.stringify([form.value, settings.value])
     document.querySelector<HTMLElement>('.dialog input,.dialog textarea')?.focus()
   })
 }
@@ -430,6 +539,31 @@ onMounted(() =>
     }
   }),
 )
+const draftKey = computed(() => JSON.stringify(['assignment', account.value, current.value?.id]))
+function newAssignment() {
+  if (!current.value?.teaching) return
+  open('指派作業')
+  try {
+    const saved = sessionStorage.getItem(draftKey.value)
+    if (saved) {
+      const draft = JSON.parse(saved)
+      form.value = draft.form
+      settings.value = draft.settings
+    }
+  } catch {
+    warning.value = '無法載入本分頁的草稿'
+  }
+}
+function saveDraft() {
+  try {
+    const draft = JSON.stringify({ form: form.value, settings: settings.value })
+    sessionStorage.setItem(draftKey.value, draft)
+    close()
+    notice.value = '草稿已暫存於此分頁，再次指派作業時會載入'
+  } catch {
+    warning.value = '無法在此分頁儲存草稿'
+  }
+}
 function send() {
   if (!validate()) return
   if (modal.value === '退回練習') return change(form.value.target, false, form.value.reason || '')
@@ -450,13 +584,24 @@ function send() {
       return
     }
     const assignment = modal.value === '指派作業' || modal.value === '編輯作業'
+    if (assignment && !current.value?.teaching) return
+    const description = assignment ? encode(f.description, settings.value) : f.description
+    if (description?.length > 4000) throw Error('說明與測資合計超過 4000 字，請縮短內容')
     const cid = assignment ? current.value?.id : f.cid
     const id = await api(f.topic ? 'editTopic' : 'topic', {
       ...f,
       cid,
+      description,
       task: assignment,
       due: assignment ? new Date(f.due).getTime() : null,
     })
+    if (assignment && !f.topic) {
+      try {
+        sessionStorage.removeItem(draftKey.value)
+      } catch {
+        /* Session storage may be disabled. */
+      }
+    }
     close()
     if (current.value?.id === cid && current.value?.teaching) {
       await Promise.all([sync(), showClass(current.value)])
@@ -470,6 +615,7 @@ function send() {
 }
 function editTopic(t: Topic, task = false) {
   open(task ? '編輯作業' : '編輯練習')
+  if (task) settings.value = decode(t.description).config
   const date = new Date(t.due)
   form.value = {
     category: (t as Practice).category,
@@ -477,7 +623,7 @@ function editTopic(t: Topic, task = false) {
     cid: current.value?.id || '',
     title: t.title,
     url: t.url,
-    description: t.description,
+    description: task ? decode(t.description).text : t.description,
     due: task ? new Date(t.due - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : undefined,
   }
 }
@@ -495,6 +641,7 @@ function changeInvite(disable: boolean) {
   run(async () => {
     await api('invite', { ...ctx.value, disable })
     board.value = await api('board', ctx.value)
+    boards.value[ctx.value.cid] = board.value!
   })
 }
 function remove(s: Person) {
@@ -532,11 +679,20 @@ async function inspect(s: Person) {
 }
 </script>
 <template>
-  <main class="wrap" :aria-busy="busy" :inert="!!modal">
+  <main
+    class="wrap"
+    :class="{ boardLayout: page === 'board' && board && current?.teaching }"
+    :aria-busy="busy"
+    :inert="!!modal"
+  >
     <nav class="row">
       <button v-if="page !== 'home'" class="plain" @click="back">
         <ArrowLeft />{{ selected ? '題目列表' : student ? '班級名單' : '我的教室' }}</button
-      ><small v-else>WORKSPACE　/　學習空間</small> <span class="spacer" /><button
+      ><small v-else>{{ teachers.length ? '學習與教學空間' : '學生學習空間' }}</small>
+      <button v-if="!selected && page !== 'work' && !student" class="plain" @click="run(() => showClass())">
+        私人練習
+      </button>
+      <span class="spacer" /><button
         v-if="!selected"
         class="icon"
         title="重新整理"
@@ -560,6 +716,13 @@ async function inspect(s: Person) {
       ref="workspace"
       @saved="changed = true"
       :topic="selected"
+      :review="reviewing"
+      :saving="busy"
+      @approve="reviewing && change(reviewing, true)"
+      @reject="() => {
+        open('退回練習')
+        form = { target: reviewing }
+      }"
       :uid="ctx.uid"
       :student="student?.name"
       :class-title="current?.title"
@@ -567,51 +730,108 @@ async function inspect(s: Person) {
     <template v-else>
       <div class="row heading">
         <div>
-          <small v-if="current"
+          <small v-if="!current && page !== 'home'">只有你能查看 · 自主解題筆記</small
+          ><small v-if="current"
             >{{ current.teaching ? '教師' : '學生' }}　/　{{ student ? current.title : '班級教室' }}</small
           >
-          <h1>{{ page === 'home' ? '我的教室' : student?.name || current?.title || '私人練習' }}</h1>
+          <h1>{{ page === 'home' ? '我的教室' : student?.name || current?.title || '私人練習空間' }}</h1>
         </div>
         <span class="spacer" />
         <template v-if="page === 'home'"
           ><button :class="{ primary: total.total }" @click="open('加入班級')">加入班級</button
-          ><button @click="open('建立班級')"><Plus />建立班級</button></template
+          ><button v-if="!teachers.length" class="primary" @click="practice()"><Plus />新增練習題</button
+          ><button
+            v-if="teachers.length || !classes.length"
+            :class="{ primary: teachers.length }"
+            @click="open('建立班級')"
+          >
+            <Plus />建立班級
+          </button></template
         >
-        <button v-if="page === 'board'" class="primary" @click="open('指派作業')"><Plus />指派作業</button>
+        <button v-if="page === 'board' && current?.teaching" class="primary" @click="newAssignment">
+          <Plus />指派作業
+        </button>
         <button v-if="page !== 'home' && !student" class="primary" @click="practice()">
           <Plus />新增練習
         </button>
       </div>
-      <section v-if="page === 'home' && initialized" class="panel overview">
-        <div>
-          <h2>學習進度</h2>
-          <strong class="rate">{{ total.total ? total.rate + '%' : '尚未開始' }}</strong>
-          <p v-if="total.total">已完成 {{ total.done }} 題，共 {{ total.total }} 題</p>
-          <button v-else class="primary" @click="practice()">新增第一題練習</button>
-          <p>
-            私人練習　{{ progress(group('')).text }}<br />班級練習　{{
-              progress(exercises.filter((t) => t.cid)).text
-            }}
-          </p>
-          <small>只計自主練習，老師可查看所教班級的進度。</small>
+      <template v-if="page === 'home' && initialized">
+        <div v-if="teachers.length" class="grid">
+          <section class="panel">
+            待批改練習<strong class="rate">{{
+              supervised.filter((t) => t.status === '待審核').length
+            }}</strong>
+          </section>
+          <section class="panel">
+            班級學生人次<strong class="rate">{{ teachers.reduce((n, c) => n + c.students, 0) }}</strong
+            >{{ teachers.length }} 個班級
+          </section>
+          <section class="panel">
+            班級練習完成率<strong class="rate">{{ progress(supervised).rate }}%</strong
+            >{{ progress(supervised).done }} / {{ supervised.length }} 題
+          </section>
         </div>
-        <div v-if="total.total">
-          <h2>分類進度</h2>
-          <div v-for="g in categories.slice(0, expanded ? undefined : 5)" :key="g.name" class="meter">
-            {{ g.name }}　{{ progress(g.rows).done }}/{{ g.rows.length }}
-            <progress :aria-label="g.name" :value="progress(g.rows).rate" max="100"></progress>
-          </div>
-          <button v-if="categories.length > 5" @click="expanded = !expanded">
-            {{ expanded ? '收合' : '展開全部分類' }}
-          </button>
-        </div>
-        <div v-if="events.length">
-          <h2>最近活動</h2>
-          <p v-for="(e, i) in events" :key="i">
-            {{ e.title }}<small>{{ e.kind }} · {{ ago(e.at) }}</small>
-          </p>
-        </div>
-      </section>
+        <section class="overview">
+          <section class="panel" v-if="!teachers.length">
+            <h2>學習進度</h2>
+            <strong class="rate">{{ total.total ? total.rate + '%' : '尚未開始' }}</strong>
+            <p v-if="total.total">已完成 {{ total.done }} 題，共 {{ total.total }} 題</p>
+            <button v-else class="primary" @click="practice()">新增第一題練習</button>
+            <p>
+              私人練習　{{ progress(group('')).text }}<br />班級練習　{{
+                progress(exercises.filter((t) => t.cid)).text
+              }}
+            </p>
+            <small>只計自主練習，老師可查看所教班級的進度。</small>
+            <details v-if="total.total">
+              <summary>分類進度</summary>
+              <div v-for="g in categories.slice(0, expanded ? undefined : 5)" :key="g.name" class="meter">
+                {{ g.name }}　{{ progress(g.rows).done }}/{{ g.rows.length }}
+                <progress :aria-label="g.name" :value="progress(g.rows).rate" max="100"></progress>
+              </div>
+              <button v-if="categories.length > 5" @click="expanded = !expanded">
+                {{ expanded ? '收合' : '展開全部分類' }}
+              </button>
+            </details>
+          </section>
+          <section class="panel">
+            <h2>{{ teachers.length ? '近 7 日學生版本繳交' : '近 7 日解題紀錄' }}</h2>
+            <small>{{
+              collecting
+                ? '統計中…'
+                : partial
+                  ? '部分紀錄無法載入'
+                  : teachers.length
+                    ? '共 ' + days.reduce((n, d) => n + d.count, 0) + ' 次提交'
+                    : '儲存版本 · 連續 ' + streak + ' 天'
+            }}</small>
+            <div class="chart">
+              <div v-for="d in days">
+                {{ d.count
+                }}<i
+                  :style="{ height: 4 + (80 * d.count) / Math.max(1, ...days.map((x) => x.count)) + 'px' }"
+                />{{ d.day }}
+              </div>
+            </div>
+          </section>
+          <section class="panel" v-if="teachers.length">
+            <h2>學生最新動態</h2>
+            <p v-for="t in supervised.slice(0, 3)">
+              {{ t.title }} · v{{ t.versions
+              }}<small>{{ t.author }} · {{ t.status }} · {{ ago(t.updated) }}</small>
+            </p>
+            <small v-if="!supervised.length">尚無學生練習</small>
+          </section>
+          <section class="panel" v-else>
+            <h2>待處理事項</h2>
+            <button class="snapshot" v-for="t in queue" @click="jump(t)">
+              {{ t.title
+              }}<small>{{ t.owner ? '已退回 · ' + (t.reason || '請修正') : time(t.due) + ' 截止' }}</small>
+            </button>
+            <p v-if="!queue.length">目前沒有待處理事項</p>
+          </section>
+        </section></template
+      >
       <div v-if="page === 'home' && teachers.length" class="row heading">
         <span v-if="!teachers.some((c) => pending(c.id))">目前沒有待審核的練習</span>
         <button
@@ -631,7 +851,7 @@ async function inspect(s: Person) {
       <section v-if="current && !student" class="classInfo">
         <p v-if="current.description">{{ current.description }}</p>
         <div class="row">
-          <details>
+          <details v-if="current.teaching">
             <summary>
               班級成員 {{ current.students + 1 }} 位 · 我是{{ current.teaching ? '老師' : '學生' }}
             </summary>
@@ -642,13 +862,30 @@ async function inspect(s: Person) {
           </details>
           <button
             v-if="current.teaching"
-            @click="() => { open('編輯班級'); form = { title: current?.title, description: current?.description } }"
+            @click="
+              () => {
+                open('編輯班級')
+                form = { title: current?.title, description: current?.description }
+              }
+            "
           >
             編輯班級
           </button>
-          <button v-else class="danger" @click="leave">退出班級</button>
+          <template v-else
+            ><span>我是學生 · 座號 {{ current.seat }}</span
+            ><button class="danger" @click="leave">退出班級</button>
+            <p class="notice">
+              班級自主練習與筆記僅供你與授課老師查看。請在題目內查看老師的版本留言。
+            </p></template
+          >
           <button v-if="current.teaching" @click="reviewList">待審核 {{ pending(current.id) }}</button>
         </div>
+      </section>
+      <section v-if="page === 'home' && teachers.length && queue.length" class="panel">
+        <h2>我的待處理事項</h2>
+        <button v-for="t in queue" class="snapshot" @click="jump(t)">
+          {{ t.title }} · {{ t.owner ? '已退回' : '待交' }}
+        </button>
       </section>
       <div v-if="page === 'home'" class="grid">
         <button class="card private" @click="run(() => showClass())">
@@ -660,6 +897,7 @@ async function inspect(s: Person) {
         <button v-for="c in classes" :key="c.id" class="card" @click="run(() => showClass(c))">
           <GraduationCap v-if="c.teaching" /><Users v-else />
           <h2>{{ c.title }}</h2>
+          <code v-if="c.teaching && boards[c.id]?.invite">{{ boards[c.id]?.invite }}</code>
           <span>{{ progress(group(c.id)).text }}</span
           ><small v-if="group(c.id).length"
             >最近更新 {{ ago(Math.max(...group(c.id).map((t) => t.updated))) }}</small
@@ -667,12 +905,11 @@ async function inspect(s: Person) {
           <small v-if="!c.teaching">{{
             c.pending ? c.pending + ' 份待交 · ' + time(c.deadline) + ' 截止' : '沒有待交作業'
           }}</small>
-          <span>{{
-            c.teaching ? '老師 · ' + c.students + ' 位學生' : '學生 · ' + c.seat + ' 號'
-          }}</span><ChevronRight />
+          <span>{{ c.teaching ? '老師 · ' + c.students + ' 位學生' : '學生 · ' + c.seat + ' 號' }}</span
+          ><ChevronRight />
         </button>
       </div>
-      <template v-else-if="page === 'board' && board">
+      <template v-else-if="page === 'board' && board && current?.teaching">
         <div class="panel row">
           <button v-if="board.invite" @click="copyInvite">複製邀請碼</button><Users /><strong>邀請學生</strong
           ><code>{{ board.invite || '邀請已停用' }}</code
@@ -688,13 +925,8 @@ async function inspect(s: Person) {
           >
             <Clipboard />{{ copied ? '已複製' : '複製連結' }}
           </button>
-          <button @click="changeInvite(false)">{{ board.invite ? '重設代碼' : '啟用邀請' }}</button><button
-            v-if="board.invite"
-            class="plain"
-            @click="changeInvite(true)"
-          >
-            停用
-          </button>
+          <button @click="changeInvite(false)">{{ board.invite ? '重設代碼' : '啟用邀請' }}</button
+          ><button v-if="board.invite" class="plain" @click="changeInvite(true)">停用</button>
         </div>
         <div class="row heading">
           <h2>繳交概況</h2>
@@ -717,12 +949,11 @@ async function inspect(s: Person) {
             :class="{ chosen: filter === k }"
             @click="filter = k"
           >
-            <small>{{ k }}</small><b>{{
-              board.people.filter((s) => k === '全部' || status(s) === k).length
-            }}</b>
+            <small>{{ k }}</small
+            ><b>{{ board.people.filter((s) => k === '全部' || status(s) === k).length }}</b>
           </button>
         </div>
-        <section class="panel">
+        <section class="panel roster">
           <div class="row">
             <h2>學生名單</h2>
             <span class="spacer" /><input v-model="search" type="search" placeholder="搜尋座號、姓名或學號" />
@@ -764,6 +995,7 @@ async function inspect(s: Person) {
         </section>
       </template>
       <template v-else-if="page === 'work' && (student || topics.length)">
+        <h2 v-if="current">{{ student ? '學生解題紀錄' : '老師指派作業' }}</h2>
         <div v-if="current" class="row tabs">
           <button
             v-for="x in ['全部', '待交', '已交', '自主練習']"
@@ -779,9 +1011,8 @@ async function inspect(s: Person) {
             <button class="item" @click="pick(t)">
               <BookOpen />
               <div>
-                <strong>{{ t.title }}</strong><small
-                  >{{ t.owner ? '自主練習' : time(t.due) + ' 截止' }} · {{ t.versions }} 個版本</small
-                >
+                <strong>{{ t.title }}</strong
+                ><small>{{ t.owner ? '自主練習' : time(t.due) + ' 截止' }} · {{ t.versions }} 個版本</small>
               </div>
               <span class="spacer" /><span v-if="!t.owner" :class="state(t.firstSent, t.due)">{{
                 state(t.firstSent, t.due)
@@ -793,9 +1024,20 @@ async function inspect(s: Person) {
           <p v-if="!visible.length" class="empty">沒有符合的作業。</p>
         </section>
       </template>
+      <div class="grid" v-if="page === 'work' && !current">
+        <div class="panel">
+          已完成題數<b class="rate">{{ progress(local).done }} / {{ local.length }}</b>
+        </div>
+        <div class="panel">
+          累積版本紀錄<b class="rate">{{ local.reduce((n, t) => n + t.versions, 0) }}</b>
+        </div>
+        <div class="panel">
+          練習分類<b class="rate">{{ new Set(local.map((t) => t.category)).size }}</b>
+        </div>
+      </div>
       <section id="reviews" v-if="!student && page !== 'home' && initialized" class="panel practices">
         <div class="row">
-          <h2>{{ current ? '班級練習' : '私人練習' }}</h2>
+          <h2>{{ current?.teaching ? '班級練習 · 審核佇列' : current ? '班級練習' : '私人練習' }}</h2>
           <span>{{ progress(local).text }}</span>
         </div>
         <template v-if="local.length">
@@ -816,7 +1058,12 @@ async function inspect(s: Person) {
               v-for="k in states"
               :key="k"
               :class="{ chosen: stateTab === k }"
-              @click="() => { stateTab = k; route() }"
+              @click="
+                () => {
+                  stateTab = k
+                  route()
+                }
+              "
             >
               {{ k }} {{ byState(k).length }}
             </button>
@@ -824,37 +1071,66 @@ async function inspect(s: Person) {
           <small v-if="current"
             >待審核（等老師確認） · 已核准（老師確認完成） · 已退回（修正後重新送出）</small
           >
-          <div class="row exercise" v-for="t in filtered" :key="t.id">
-            <button class="item" @click="openPractice(t)">
-              <BookOpen />
-              <div>
-                <strong>{{ t.title }}</strong>
-                <small
-                  >{{ t.category }} · {{ t.status }} · {{ t.author || '我' }} · {{ ago(t.updated) }}</small
-                >
-                <span v-if="t.reason" class="danger">退回原因：{{ t.reason }}</span>
-              </div>
+          <div class="row tabs">
+            <button
+              v-for="k in new Set(local.map((t) => t.category))"
+              :class="{ chosen: category === k }"
+              @click="category = category === k ? '' : k"
+            >
+              {{ k }} · {{ local.filter((t) => t.category === k).length }}
             </button>
-            <button v-if="!current" :disabled="busy" @click="change(t, t.status !== '已完成')">
-              {{ t.status === '已完成' ? '標記未完成' : '標記完成' }}
-            </button>
-            <button v-if="t.mine" @click="editTopic(t)">
-              {{ t.status === '已退回' ? '編輯後重新送審' : '編輯' }}
-            </button>
-            <template v-if="current?.teaching && t.status === '待審核'">
-              <button :disabled="busy" class="primary" @click="change(t, true)">核准</button>
-              <button
-                :disabled="busy"
-                @click="() => { open('退回練習'); form = { target: t } }"
-              >
-                退回
+          </div>
+          <div :class="{ grid: !current }">
+            <div class="row exercise" v-for="t in filtered" :key="t.id">
+              <button class="item" @click="openPractice(t)">
+                <BookOpen />
+                <div>
+                  <strong>{{ t.title }}</strong>
+                  <small
+                    >{{ t.category }} · {{ t.status }} · {{ t.author || '我' }} · {{ ago(t.updated) }}</small
+                  >
+                  <small class="excerpt" v-if="t.description">{{ t.description }}</small
+                  ><span class="badge">v{{ t.versions }}</span
+                  ><span v-if="t.reason" class="danger">退回原因：{{ t.reason }}</span>
+                </div>
               </button>
-            </template>
+              <button v-if="!current" :disabled="busy" @click="change(t, t.status !== '已完成')">
+                {{ t.status === '已完成' ? '標記未完成' : '標記完成' }}
+              </button>
+              <button v-if="t.mine" @click="editTopic(t)">
+                {{ t.status === '已退回' ? '編輯後重新送審' : '編輯' }}
+              </button>
+              <button v-if="current?.teaching && t.versions" @click="showNotes(t)">
+                {{ t.id in previews ? '收合' : '預覽思路' }}
+              </button>
+              <p class="description snapshot" v-if="current?.teaching && t.id in previews">
+                {{ previews[t.id] }}
+              </p>
+              <template v-if="current?.teaching && t.status === '待審核'">
+                <button :disabled="busy" class="primary" @click="change(t, true)">核准</button>
+                <button
+                  :disabled="busy"
+                  @click="
+                    () => {
+                      open('退回練習')
+                      form = { target: t }
+                    }
+                  "
+                >
+                  退回
+                </button>
+              </template>
+            </div>
           </div>
           <p v-if="!filtered.length">
             找不到符合的練習
             <button
-              @click="() => { clear(); route() }"
+              @click="
+                () => {
+                  clear()
+                  route()
+                }
+              "
             >
               清除篩選
             </button>
@@ -880,6 +1156,7 @@ async function inspect(s: Person) {
   <div v-if="modal" class="shade" @click.self="dismiss" @keydown.esc.prevent="dismiss" @keydown.tab="trap">
     <form
       class="panel dialog"
+      :class="{ assignment: modal.includes('作業') }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dialogTitle"
@@ -950,8 +1227,30 @@ async function inspect(s: Person) {
               errors.due
             }}</small></label
           >
-          <details :open="!!form.topic">
-            <summary>更多欄位（選填）</summary>
+          <section v-if="modal.includes('作業')" class="settings">
+            <h2>作業設定</h2>
+            <label>題目分類<input v-model="settings.category" maxlength="40" /></label>
+            <label
+              >預設語言<select v-model="settings.language">
+                <option value="python">Python</option>
+                <option value="cpp">C++</option>
+                <option value="c">C</option>
+              </select></label
+            >
+            <label><input type="checkbox" v-model="settings.required" /> 繳交時必填解題思路</label>
+            <h3>自動測試案例</h3>
+            <div class="row" v-for="(test, i) in settings.cases">
+              <label>輸入 {{ i + 1 }}<textarea v-model="test.input" /></label
+              ><label>預期輸出<textarea v-model="test.expected" /></label
+              ><button type="button" @click="settings.cases.splice(i, 1)">移除</button>
+            </div>
+            <button type="button" @click="settings.cases.push({ input: '', expected: '' })">
+              ＋ 新增測資
+            </button>
+            <small>{{ encode(form.description, settings).length }} / 4000 字（含說明與設定）</small>
+          </section>
+          <details :open="!!form.topic || modal.includes('作業')">
+            <summary>{{ modal.includes('作業') ? '題目說明與要求' : '更多欄位（選填）' }}</summary>
             <label
               >題目連結（選填）<input
                 type="url"
@@ -961,7 +1260,8 @@ async function inspect(s: Person) {
               /><small class="danger">{{ errors.url }}</small></label
             >
             <label
-              >解題思路／說明（選填）<textarea v-model="form.description" maxlength="4000"></textarea>
+              >{{ modal.includes('作業') ? '題目說明' : '解題思路／說明（選填）'
+              }}<textarea v-model="form.description" maxlength="4000"></textarea>
             </label>
             <template v-if="modal === '新增練習'"
               ><label>程式碼（選填）<textarea v-model="form.code" maxlength="200000"></textarea></label
@@ -983,6 +1283,9 @@ async function inspect(s: Person) {
           @click="deletePractice"
         >
           刪除練習
+        </button>
+        <button v-if="modal === '指派作業'" type="button" :disabled="busy" @click="saveDraft">
+          儲存草稿（此分頁）
         </button>
         <button type="button" :disabled="busy" @click="dismiss">取消</button>
         <button class="primary" :disabled="busy">

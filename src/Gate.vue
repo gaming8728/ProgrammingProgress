@@ -155,6 +155,21 @@ async function logout() {
   }
 }
 onMounted(start)
+const demo = ref(2)
+const samples = [
+  [
+    '雙迴圈',
+    'for (let i = 0; i < a.length; i++) {\n  for (let j = i + 1; j < a.length; j++) {\n    if (a[i] + a[j] === target) return [i, j]\n  }\n}',
+  ],
+  [
+    '建立索引',
+    'const index = new Map()\nfor (const [i, n] of a.entries()) {\n  const j = index.get(target - n)\n  if (j !== undefined) return [j, i]\n  index.set(n, i)\n}',
+  ],
+  [
+    '有序陣列 · 雙指標',
+    'let l = 0, r = a.length - 1\nwhile (l < r) {\n  const sum = a[l] + a[r]\n  if (sum === target) return [l, r]\n  if (sum < target) l++\n  else r--\n}',
+  ],
+] as const
 </script>
 <template>
   <header>
@@ -186,9 +201,21 @@ onMounted(start)
       </p>
       <div v-if="loading" class="skeleton" aria-label="正在確認登入狀態"></div>
       <button v-else-if="!googleId && warning" @click="start">重新連線</button>
-      <form v-if="!loading" @submit.prevent="signIn" style="max-width: 340px">
+      <form v-if="!loading" @submit.prevent="signIn" class="panel">
+        <div class="switch" v-if="!account">
+          <button
+            v-for="(title, i) in ['登入帳號', '註冊帳號']"
+            type="button"
+            :class="{ chosen: register === !!i }"
+            :disabled="sending"
+            @click="register !== !!i && switchForm()"
+          >
+            {{ title }}
+          </button>
+        </div>
         <label
-          >{{ register ? 'Gmail 地址' : '登入帳號' }}<input
+          >{{ register ? 'Gmail 地址' : '登入帳號'
+          }}<input
             v-model.trim="login"
             required
             autocomplete="username"
@@ -229,14 +256,6 @@ onMounted(start)
           <button class="primary" :disabled="sending || (register && password !== confirmation)">
             {{ register ? '建立帳號' : '登入' }}
           </button>
-          <button
-            v-if="!account"
-            type="button"
-            :disabled="sending"
-            @click="switchForm"
-          >
-            {{ register ? '已有帳號' : '註冊帳號' }}
-          </button>
         </div>
       </form>
       <div ref="loginBox" class="google"></div>
@@ -249,17 +268,28 @@ onMounted(start)
         </button>
       </div>
     </section>
-    <div class="art" aria-hidden="true">
-      <div>
-        <i></i><i></i><i></i>
-        <pre><b>function</b> solve(input) {
-  <b>const</b> steps = []
-  <em>// 找到自己的解法</em>
-  <b>return</b> steps
-}</pre>
-        <span>✓　已儲存新版本</span>
+    <section class="panel sample">
+      <div class="row">
+        <strong>陣列雙指標練習 · twoSum.js</strong><span class="spacer" /><button
+          v-for="(_, i) in samples"
+          :class="{ chosen: i === demo }"
+          @click="demo = i"
+        >
+          v{{ i + 1 }}
+        </button>
       </div>
-    </div>
+      <pre><em>// v{{demo+1}} · {{samples[demo]![0]}}</em>
+function solve(a, target) {
+<span v-for="(line,i) in samples[demo]![1].split('\n')"><b>{{i+2}}</b>  {{line}}<br></span>}</pre>
+      <div class="row">
+        <strong>版本回顧</strong><span class="spacer" /><span class="badge">{{
+          demo === 2 ? '老師已核准' : '已儲存'
+        }}</span>
+      </div>
+      <button v-for="(v, i) in samples" class="snapshot" :class="{ chosen: demo === i }" @click="demo = i">
+        v{{ i + 1 }}　{{ v[0] }}
+      </button>
+    </section>
   </main>
   <div v-if="account" v-show="!expired" id="classroom"><Classroom /></div>
 </template>
